@@ -226,7 +226,7 @@ func (u *PacketUnderlay) RunEventLoop(ctx context.Context) error {
 					continue
 				}
 			case closeSessionRequest, closeSessionResponse:
-				if err := u.onCloseSession(seg); err != nil {
+				if err := u.onCloseSessionWithAddr(seg, addr); err != nil {
 					log.Debugf("%v dropped close session message from peer %v: %v", u, addr, err)
 					continue
 				}
@@ -343,6 +343,10 @@ func (u *PacketUnderlay) onOpenSessionResponse(seg *segment) error {
 }
 
 func (u *PacketUnderlay) onCloseSession(seg *segment) error {
+	return u.onCloseSessionWithAddr(seg, nil)
+}
+
+func (u *PacketUnderlay) onCloseSessionWithAddr(seg *segment, addr net.Addr) error {
 	ss := seg.metadata.(*sessionStruct)
 	sessionID := ss.sessionID
 	session, found := u.sessionMap.Load(sessionID)
@@ -350,13 +354,58 @@ func (u *PacketUnderlay) onCloseSession(seg *segment) error {
 		if log.IsLevelEnabled(log.TraceLevel) {
 			log.Tracef("%v received close session request or response, but session ID %d is not found", u, sessionID)
 		}
+		if ss.Protocol() == closeSessionRequest && (u.isClient || seg.block != nil) {
+			u.replyCloseSessionResponse(sessionID, 0, addr, seg.block)
+		}
 		return nil
 	}
 	s := session.(*Session)
-	if !u.deliverSegmentToSession(s, seg) && log.IsLevelEnabled(log.TraceLevel) {
-		log.Tracef("%v ignored closeSessionRequest or closeSessionResponse segment for closed session %d", u, sessionID)
+	if !u.deliverSegmentToSession(s, seg) {
+		if log.IsLevelEnabled(log.TraceLevel) {
+			log.Tracef("%v ignored closeSessionRequest or closeSessionResponse segment for closed session %d", u, sessionID)
+		}
+		if ss.Protocol() == closeSessionRequest {
+			targetAddr := addr
+			if common.IsNilNetAddr(targetAddr) {
+				targetAddr = s.RemoteAddr()
+			}
+			block := seg.block
+			if block == nil {
+				if p := s.block.Load(); p != nil {
+					block = *p
+				}
+			}
+			u.replyCloseSessionResponse(sessionID, s.nextSend.Load(), targetAddr, block)
+		}
 	}
 	return nil
+}
+
+func (u *PacketUnderlay) replyCloseSessionResponse(sessionID, seq uint32, addr net.Addr, block cipher.BlockCipher) {
+	if u.conn == nil || common.IsNilNetAddr(addr) {
+		return
+	}
+	select {
+	case <-u.done:
+		return
+	default:
+	}
+	resp := &segment{
+		metadata: &sessionStruct{
+			baseStruct: baseStruct{
+				protocol: uint8(closeSessionResponse),
+			},
+			sessionID:  sessionID,
+			seq:        seq,
+			statusCode: uint8(statusOK),
+			payloadLen: 0,
+		},
+		transport: u.TransportProtocol(),
+		block:     block,
+	}
+	if err := u.writeOneSegment(resp, addr); err != nil {
+		log.Debugf("%v writeOneSegment(closeSessionResponse) failed: %v", u, err)
+	}
 }
 
 func (u *PacketUnderlay) readOneSegment() (*segment, net.Addr, error) {
