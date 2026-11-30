@@ -192,7 +192,7 @@ func (c *aeadBlockCipher) DecryptWithNonce(ciphertext, nonce []byte) ([]byte, er
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.enableImplicitNonce {
-		return nil, fmt.Errorf("EncryptWithNonce() is not supported when implicit nonce is enabled")
+		return nil, fmt.Errorf("DecryptWithNonce() is not supported when implicit nonce is enabled")
 	}
 	if len(nonce) != c.NonceSize() {
 		return nil, fmt.Errorf("want nonce size %d, got %d", c.NonceSize(), len(nonce))

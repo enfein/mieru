@@ -136,6 +136,7 @@ type BlockCipher interface {
 	NoncePattern() *appctlpb.NoncePattern
 
 	// SetNoncePattern sets the NoncePattern associated with the cipher block.
+	// The caller needs to make sure the NoncePattern is valid.
 	SetNoncePattern(pattern *appctlpb.NoncePattern)
 }
 
@@ -147,7 +148,9 @@ type BlockContext struct {
 // HashPassword generates a hashed password from
 // the raw password and a unique value that decorates the password.
 func HashPassword(rawPassword, uniqueValue []byte) []byte {
-	p := append(rawPassword, 0x00) // 0x00 separates the password and username.
+	p := make([]byte, 0, len(rawPassword)+1+len(uniqueValue))
+	p = append(p, rawPassword...)
+	p = append(p, 0x00) // 0x00 separates the password and username.
 	p = append(p, uniqueValue...)
 	hashed := sha256.Sum256(p)
 	return hashed[:]
