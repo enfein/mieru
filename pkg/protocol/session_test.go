@@ -427,7 +427,8 @@ func TestPacketRetransmissionDeadline(t *testing.T) {
 	s.lastTXTime.Store(s.clock.Now().UnixMicro())
 	s.heartbeatJitter = 0
 
-	// Sending into an empty sendBuf schedules an early check.
+	// Sending into an empty sendBuf overwrites any stale timestamp with the segment deadline.
+	s.nextRetransmissionTime.Store(0)
 	seg := testDataSegment(1, 0, []byte("first"), common.PacketTransport)
 	if !s.sendQueue.Insert(seg) {
 		t.Fatal("failed to queue segment")
@@ -440,11 +441,11 @@ func TestPacketRetransmissionDeadline(t *testing.T) {
 	if got, want := seg.txTime, s.clock.Now().UnixMicro(); got != want {
 		t.Fatalf("first transmission time = %d, want %d", got, want)
 	}
-	if got, want := s.nextRetransmissionTime.Load(), seg.txTime+retransmissionCheckDelay.Microseconds(); got != want {
+	if got, want := s.nextRetransmissionTime.Load(), seg.txTime+seg.txTimeout.Microseconds(); got != want {
 		t.Fatalf("nextRetransmissionTime after first send = %d, want %d", got, want)
 	}
 
-	// An early check must not retransmit before the segment's deadline.
+	// Output checks before the segment's deadline must not retransmit.
 	s.clock.Advance(seg.txTimeout - time.Microsecond)
 	s.runOutputOncePacket()
 	if seg.txCount != 1 {
@@ -486,6 +487,36 @@ func TestPacketRetransmissionDeadline(t *testing.T) {
 	}
 	if got, want := s.nextRetransmissionTime.Load(), second.txTime+second.txTimeout.Microseconds(); got != want {
 		t.Fatalf("nextRetransmissionTime after second send = %d, want %d", got, want)
+	}
+}
+
+func TestPacketTxTimeoutBackoff(t *testing.T) {
+	s := NewSession(1, true, 1400, nil, nil)
+	s.rttStat.UpdateRTT(200 * time.Millisecond)
+	wantBaseRTO := 200*time.Millisecond + 4*100*time.Millisecond + packetAckDelay
+	if got := s.rttStat.RTO(); got != wantBaseRTO {
+		t.Fatalf("base RTO = %v, want %v", got, wantBaseRTO)
+	}
+
+	tests := []struct {
+		name    string
+		rto     time.Duration
+		txCount byte
+		want    time.Duration
+	}{
+		{name: "first transmission uses 1x RTO", rto: 400 * time.Millisecond, txCount: 1, want: 400 * time.Millisecond},
+		{name: "first retry uses 1.5x RTO", rto: 400 * time.Millisecond, txCount: 2, want: 600 * time.Millisecond},
+		{name: "second retry preserves fractional 2.25x RTO", rto: 400 * time.Millisecond, txCount: 3, want: 900 * time.Millisecond},
+		{name: "third retry preserves fractional 3.375x RTO", rto: 400 * time.Millisecond, txCount: 4, want: 1350 * time.Millisecond},
+		{name: "capped at maxBackOffDuration", rto: 2 * time.Second, txCount: 4, want: maxBackOffDuration},
+		{name: "large txCount does not overflow", rto: 2 * time.Second, txCount: 200, want: maxBackOffDuration},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := packetTxTimeout(test.rto, test.txCount); got != test.want {
+				t.Fatalf("packetTxTimeout(%v, %d) = %v, want %v", test.rto, test.txCount, got, test.want)
+			}
+		})
 	}
 }
 
@@ -619,8 +650,8 @@ func TestCloseAtomicPublicationOrder(t *testing.T) {
 		if err := s.input(closeReq); err != nil {
 			t.Fatalf("input(closeSessionRequest) failed: %v", err)
 		}
-		if !s.remoteCloseRequested.Load() {
-			t.Fatal("remoteCloseRequested = false, want true")
+		if !s.isRemoteClosePending() {
+			t.Fatal("isRemoteClosePending() = false, want true")
 		}
 		if got := s.remoteCloseSeq.Load(); got != 2 {
 			t.Fatalf("remoteCloseSeq = %d, want 2", got)
@@ -639,7 +670,7 @@ func TestCloseAtomicPublicationOrder(t *testing.T) {
 		}
 	})
 
-	t.Run("local close initializes progress timestamp before closeRequested", func(t *testing.T) {
+	t.Run("local close initializes progress timestamp before closingChan", func(t *testing.T) {
 		s, receiverConn, block := newTestPacketSession(t)
 		baseTime := time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC)
 		s.clock.SetTime(baseTime)
@@ -658,7 +689,7 @@ func TestCloseAtomicPublicationOrder(t *testing.T) {
 		}
 		s.nextSend.Store(1)
 		s.nextRetransmissionTime.Store(0)
-		// Clear initial progress time to verify Close() refreshes it before closeRequested is visible.
+		// Clear initial progress time to verify Close() refreshes it before closingChan is visible.
 		s.lastCloseProgressTime.Store(0)
 
 		if err := s.Close(); err != nil {
@@ -1224,6 +1255,29 @@ func TestPacketReceiverSequenceAwareClose(t *testing.T) {
 			},
 			want:    "alphabetagamma",
 			wantErr: io.ErrUnexpectedEOF,
+		},
+		{
+			name: "quota exhausted close finishes immediately without truncation error",
+			drive: func(t *testing.T, s *Session, receiverConn net.PacketConn, block cipher.BlockCipher) {
+				if err := s.input(testServerDataSegment(0, []byte("alpha"))); err != nil {
+					t.Fatalf("input(seq 0) failed: %v", err)
+				}
+				closeReq := testSessionSegment(closeSessionRequest, 1, common.PacketTransport)
+				closeReq.metadata.(*sessionStruct).seq = 3
+				closeReq.metadata.(*sessionStruct).statusCode = uint8(statusQuotaExhausted)
+				if err := s.input(closeReq); err != nil {
+					t.Fatalf("input(quota closeSessionRequest) failed: %v", err)
+				}
+				if s.isRemoteClosePending() {
+					t.Fatal("isRemoteClosePending() = true after immediate quota close")
+				}
+				meta := decodePacketMetadataForTest(t, block, readPacketForTest(t, receiverConn))
+				if ss, ok := meta.(*sessionStruct); !ok || ss.Protocol() != closeSessionResponse {
+					t.Fatalf("response metadata = %v, want closeSessionResponse", meta)
+				}
+			},
+			want:    "alpha",
+			wantErr: io.EOF,
 		},
 	}
 
