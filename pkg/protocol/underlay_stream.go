@@ -959,7 +959,9 @@ func (t *StreamUnderlay) cleanSessions() {
 		session := v.(*Session)
 		select {
 		case <-session.closedChan:
-			log.Debugf("Found closed %v", session)
+			if log.IsLevelEnabled(log.TraceLevel) {
+				log.Tracef("Found closed %v", session)
+			}
 			if err := t.RemoveSession(session); err != nil {
 				log.Debugf("%v RemoveSession() failed: %v", t, err)
 			}

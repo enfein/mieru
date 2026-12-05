@@ -116,6 +116,7 @@ func (c *clientManagementService) Exit(ctx context.Context, req *emptypb.Empty) 
 	} else {
 		log.Infof("socks5 server reference not found")
 	}
+	metrics.DisableLogging()
 	grpcServer := clientRPCServerRef.Load()
 	if grpcServer != nil {
 		log.Infof("stopping RPC server")

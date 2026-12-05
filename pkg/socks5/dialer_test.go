@@ -307,10 +307,10 @@ func startClientDialerTestServer(t *testing.T, credentials []Credential, resolve
 	}()
 	t.Cleanup(func() {
 		serv.Close()
-		l.Close()
 		select {
 		case <-done:
 		case <-time.After(time.Second):
+			l.Close()
 			t.Errorf("socks5 server did not stop")
 		}
 	})

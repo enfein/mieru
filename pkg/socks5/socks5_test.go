@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"strconv"
+	"sync"
 	"testing"
 	"time"
 
@@ -63,7 +64,7 @@ func TestSocks5Connect(t *testing.T) {
 		t.Fatalf("New() failed: %v", err)
 	}
 
-	conn := servePipe(t, serv)
+	conn, _ := servePipe(t, serv)
 
 	req := bytes.NewBuffer(nil)
 	req.Write([]byte{constant.Socks5Version, 1, constant.Socks5NoAuth})
@@ -154,7 +155,7 @@ func TestSocks5UDPAssociation(t *testing.T) {
 		t.Fatalf("New() failed: %v", err)
 	}
 
-	conn := servePipe(t, serv)
+	conn, stop := servePipe(t, serv)
 
 	req := bytes.NewBuffer(nil)
 	req.Write([]byte{constant.Socks5Version, 1, constant.Socks5NoAuth})
@@ -209,6 +210,10 @@ func TestSocks5UDPAssociation(t *testing.T) {
 		t.Fatalf("got %v, want %v", out, want)
 	}
 
+	// Wait for ServeConn and both UDP relay goroutines to finish before
+	// checking counters updated asynchronously after socket writes.
+	stop()
+
 	// Verify metrics are updated.
 	if UDPAssociateUploadPackets.Load() <= udpUploadPktsCnt {
 		t.Errorf("UDPAssociateUploadPackets value %d is not increased", UDPAssociateUploadPackets.Load())
@@ -220,27 +225,32 @@ func TestSocks5UDPAssociation(t *testing.T) {
 
 // servePipe buffers pipelined authentication, requests, and payloads while the
 // server writes its replies before reading the next part of the request.
-func servePipe(t *testing.T, serv *Server) net.Conn {
+// Calling stop closes the client side of the pipe and waits for ServeConn to exit.
+func servePipe(t *testing.T, serv *Server) (net.Conn, func()) {
 	t.Helper()
 	clientConn, serverConn := testtool.BufPipe()
 	done := make(chan error, 1)
 	go func() {
 		done <- serv.ServeConn(serverConn)
 	}()
-	t.Cleanup(func() {
-		clientConn.Close()
-		serverConn.Close()
-		select {
-		case err := <-done:
-			if err != nil && !stderror.IsEOF(err) && !stderror.IsClosed(err) {
-				t.Errorf("ServeConn() failed: %v", err)
+	var stopOnce sync.Once
+	stop := func() {
+		stopOnce.Do(func() {
+			clientConn.Close()
+			select {
+			case err := <-done:
+				if err != nil && !stderror.IsEOF(err) && !stderror.IsClosed(err) {
+					t.Errorf("ServeConn() failed: %v", err)
+				}
+			case <-time.After(time.Second):
+				serverConn.Close()
+				t.Error("socks5 server did not stop")
 			}
-		case <-time.After(time.Second):
-			t.Error("socks5 server did not stop")
-		}
-	})
+		})
+	}
+	t.Cleanup(stop)
 	if err := clientConn.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
 		t.Fatalf("SetDeadline() failed: %v", err)
 	}
-	return clientConn
+	return clientConn, stop
 }

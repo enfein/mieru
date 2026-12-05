@@ -39,7 +39,7 @@ func TestDatagramModeNoAuthNegotiation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New() failed: %v", err)
 	}
-	conn := servePipe(t, serv)
+	conn, _ := servePipe(t, serv)
 
 	if _, err := conn.Write([]byte{constant.Socks5Version, 1, constant.Socks5NoAuth}); err != nil {
 		t.Fatalf("Write() failed: %v", err)
@@ -173,10 +173,10 @@ func startDatagramModeServer(t *testing.T, resolver apicommon.DNSResolver) strin
 	}()
 	t.Cleanup(func() {
 		serv.Close()
-		l.Close()
 		select {
 		case <-done:
 		case <-time.After(time.Second):
+			l.Close()
 			t.Errorf("socks5 server did not stop")
 		}
 	})

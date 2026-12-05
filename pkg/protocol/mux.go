@@ -536,7 +536,9 @@ func (m *Mux) acceptUnderlayLoop(ctx context.Context, properties UnderlayPropert
 			// A new underlay should be established.
 			underlay, err := m.acceptTCPUnderlay(rawListener, properties)
 			if err != nil {
-				log.Debugf("%v", err)
+				if ctx.Err() == nil && !stderror.IsEOF(err) && !stderror.IsClosed(err) {
+					log.Debugf("%v", err)
+				}
 				break
 			}
 			log.Debugf("Created new server underlay %v", underlay)

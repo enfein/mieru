@@ -39,32 +39,40 @@ var dumpMutex sync.Mutex
 
 func init() {
 	logDuration = 10 * time.Minute
-	stopLogging = make(chan struct{}, 1) // doesn't block
 }
 
-// Enable metrics logging with the given time duration.
-// This function should not be called again before disable logging.
+// EnableLogging enables metrics logging with the configured duration.
+// Calling EnableLogging again restarts periodic logging.
 func EnableLogging() {
 	logMutex.Lock()
 	defer logMutex.Unlock()
-	if logTicker == nil {
-		logTicker = time.NewTicker(logDuration)
-	} else {
-		logTicker.Reset(logDuration)
-	}
-	go logMetricsLoop()
-	log.Infof("enabled metrics logging with duration %v", logDuration)
-}
-
-// Disable metrics logging.
-func DisableLogging() {
-	logMutex.Lock()
-	defer logMutex.Unlock()
-	if len(stopLogging) == 0 {
-		stopLogging <- struct{}{}
+	if stopLogging != nil {
+		close(stopLogging)
+		stopLogging = nil
 	}
 	if logTicker != nil {
 		logTicker.Stop()
+		logTicker = nil
+	}
+	ticker := time.NewTicker(logDuration)
+	stop := make(chan struct{})
+	logTicker = ticker
+	stopLogging = stop
+	go logMetricsLoop(ticker, stop)
+	log.Infof("enabled metrics logging with duration %v", logDuration)
+}
+
+// DisableLogging disables metrics logging.
+func DisableLogging() {
+	logMutex.Lock()
+	defer logMutex.Unlock()
+	if stopLogging != nil {
+		close(stopLogging)
+		stopLogging = nil
+	}
+	if logTicker != nil {
+		logTicker.Stop()
+		logTicker = nil
 		log.Infof("disabled metrics logging")
 	}
 }
@@ -275,10 +283,10 @@ func LogMetricsNow() {
 	}
 }
 
-func logMetricsLoop() {
+func logMetricsLoop(ticker *time.Ticker, stop <-chan struct{}) {
 	for {
 		select {
-		case <-logTicker.C:
+		case <-ticker.C:
 			LogMetricsNow()
 			logMutex.Lock()
 			shouldDump := metricsDump
@@ -288,7 +296,7 @@ func logMetricsLoop() {
 					log.Warnf("DumpMetricsNow() failed: %v", err)
 				}
 			}
-		case <-stopLogging:
+		case <-stop:
 			return
 		}
 	}

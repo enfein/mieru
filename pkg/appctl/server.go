@@ -141,6 +141,7 @@ func cleanupFailedServerProxy(proxy *serverProxy) {
 			if err := proxy.socks5Server.Close(); err != nil {
 				log.Errorf("socks5 server Close() failed: %v", err)
 			}
+			metrics.DisableLogging()
 		}
 		if proxy.mux != nil && serverMuxRef.Load() == proxy.mux {
 			SetServerMuxRef(nil)
@@ -173,6 +174,19 @@ func StartServerProxy(config *pb.ServerConfig) error {
 			startErr <- err
 			return
 		}
+
+		if config.GetAdvancedSettings().GetMetricsLoggingInterval() != "" {
+			metricsDuration, err := time.ParseDuration(config.GetAdvancedSettings().GetMetricsLoggingInterval())
+			if err != nil {
+				log.Warnf("Failed to parse metrics logging interval %q from server configuration: %v", config.GetAdvancedSettings().GetMetricsLoggingInterval(), err)
+			} else {
+				if err := metrics.SetLoggingDuration(metricsDuration); err != nil {
+					log.Warnf("Failed to set metrics logging duration: %v", err)
+				}
+			}
+		}
+		metrics.EnableLogging()
+
 		SetServerMuxRef(proxy.mux)
 		SetSocks5Server(proxy.socks5Server)
 		startErr <- nil
@@ -192,18 +206,6 @@ func StartServerProxy(config *pb.ServerConfig) error {
 		SetAppStatus(pb.AppStatus_STOPPED)
 		return err
 	}
-
-	if config.GetAdvancedSettings().GetMetricsLoggingInterval() != "" {
-		metricsDuration, err := time.ParseDuration(config.GetAdvancedSettings().GetMetricsLoggingInterval())
-		if err != nil {
-			log.Warnf("Failed to parse metrics logging interval %q from server configuration: %v", config.GetAdvancedSettings().GetMetricsLoggingInterval(), err)
-		} else {
-			if err := metrics.SetLoggingDuration(metricsDuration); err != nil {
-				log.Warnf("Failed to set metrics logging duration: %v", err)
-			}
-		}
-	}
-	metrics.EnableLogging()
 
 	SetAppStatus(pb.AppStatus_RUNNING)
 	return nil
@@ -262,6 +264,7 @@ func (s *serverManagementService) Stop(ctx context.Context, req *emptypb.Empty) 
 		log.Infof("active socks5 servers not found")
 	}
 	SetServerMuxRef(nil)
+	metrics.DisableLogging()
 	SetAppStatus(pb.AppStatus_IDLE)
 	log.Infof("completed Stop request from RPC caller")
 	return &emptypb.Empty{}, nil
@@ -348,6 +351,7 @@ func (s *serverManagementService) Exit(ctx context.Context, req *emptypb.Empty) 
 		log.Infof("active socks5 servers not found")
 	}
 	SetServerMuxRef(nil)
+	metrics.DisableLogging()
 	SetAppStatus(pb.AppStatus_IDLE)
 
 	grpcServer := serverRPCServerRef.Load()

@@ -866,7 +866,9 @@ func (s *Session) inputClose(seg *segment) error {
 		s.logRemoteClose(statusCode(ss.statusCode))
 		s.finalizeClose()
 	case closeSessionResponse:
-		log.Debugf("Remote received the request from %v to shut down", s)
+		if log.IsLevelEnabled(log.TraceLevel) {
+			log.Tracef("Remote received the request from %v to shut down", s)
+		}
 		if s.closeRequestSent.Load() || s.transportProtocol == common.StreamTransport {
 			s.finalizeClose()
 		}
@@ -1523,7 +1525,6 @@ func (s *Session) gracefulClose() error {
 	if !s.startClosing() {
 		return nil
 	}
-	log.Debugf("Closing %v", s)
 
 	if !s.canSendCloseRequest() || !s.isReady() {
 		s.finalizeClose()
@@ -1555,9 +1556,12 @@ func (s *Session) closeWithError(err error) error {
 	if err == nil {
 		return s.gracefulClose()
 	}
+	if s.isClosed() {
+		return nil
+	}
 
 	s.startClosing()
-	if s.abortRequested.CompareAndSwap(false, true) {
+	if !s.isState(sessionClosed) && s.abortRequested.CompareAndSwap(false, true) {
 		log.Debugf("Closing %v with error %v", s, err)
 		// Stream underlay teardown passes io.ErrClosedPipe after closing the TCP
 		// connection, whereas packet underlay shares the UDP socket and still notifies the peer.
@@ -1848,8 +1852,8 @@ func (s *Session) finishRemoteClose(status statusCode, truncated bool) {
 func (s *Session) logRemoteClose(status statusCode) {
 	if status == statusQuotaExhausted {
 		log.Infof("Remote requested to shut down the session because user has exhausted quota")
-	} else {
-		log.Debugf("Remote requested to shut down %v", s)
+	} else if log.IsLevelEnabled(log.TraceLevel) {
+		log.Tracef("Remote requested to shut down %v", s)
 	}
 }
 
