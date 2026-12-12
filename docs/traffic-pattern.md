@@ -48,7 +48,11 @@ Then restart the proxy service to make the changes effective.
                 "unlockAll": false,
                 "tcpFragment": {
                     "enable": true,
-                    "maxSleepMs": 10
+                    "maxSleepMs": 10,
+                    "target": "TCP_FRAGMENT_TARGET_FIRST_WRITE",
+                    "minLen": 8,
+                    "maxLen": 16,
+                    "maxFragments": 2
                 },
                 "nonce": {
                     "type": "NONCE_TYPE_PRINTABLE",
@@ -124,19 +128,29 @@ The `trafficPattern` object supports the following fields:
 
 ## TCP Fragmentation
 
-TCP fragmentation splits some TCP packets into smaller fragments, making traffic harder to analyze. The `tcpFragment` object supports the following fields:
+TCP fragmentation splits targeted outbound TCP segments into smaller fragments, making traffic harder to analyze. The `tcpFragment` object supports the following fields:
 
 1. [Optional] `enable` - A boolean that enables or disables TCP fragmentation. Default is `false`.
-2. [Optional] `maxSleepMs` - An integer specifying the maximum sleep time in milliseconds between sending two fragments. The value must be between 0 and 100. A higher value increases the delay between fragments, which can be more effective at evading analysis but may reduce performance.
+2. [Optional] `maxSleepMs` - An integer specifying the maximum sleep time in milliseconds between sending two adjacent fragments. The value must be between 0 and 100. When greater than `0`, the actual delay between fragments is randomly chosen in `[1, maxSleepMs]`. Set to `0` for no sleep. A higher value increases the delay between fragments, which can be more effective at evading analysis but may reduce performance.
+3. [Optional] `target` - Selects which outbound segments on a TCP connection are fragmented:
+   - `TCP_FRAGMENT_TARGET_SESSION` - Fragment all session-control segments.
+   - `TCP_FRAGMENT_TARGET_FIRST_WRITE` - Fragment only the first outbound segment on each TCP connection.
+4. [Optional] `minLen` - An integer specifying the minimum size in bytes of each non-final fragment. The value must be between 0 and 1024. Set to `0` to use automatic sizing.
+5. [Optional] `maxLen` - An integer specifying the maximum size in bytes of each non-final fragment. The value must be between 0 and 1024. When both `minLen` and `maxLen` are greater than `0`, `minLen` must not exceed `maxLen`. Set to `0` to use automatic sizing.
+6. [Optional] `maxFragments` - An integer specifying the maximum number of fragments a single segment is split into. Valid values are `0` (use the default upper limit of 16 fragments) or an integer between 2 and 16. When set (for example, `2`), at most `maxFragments - 1` leading fragments are sized using `[minLen, maxLen]`, and the final fragment sends all remaining bytes of the segment.
 
-Enabling TCP fragmentation may increase network latency.
+Enabling TCP fragmentation may increase network latency. To cap the size of the first TCP data packet without splitting a large padded or piggybacked handshake segment into many tiny packets, combine `target: "TCP_FRAGMENT_TARGET_FIRST_WRITE"`, small `minLen` / `maxLen` bounds (for example, `8` to `16` bytes), and `maxFragments: 2`.
 
 Example:
 
 ```js
 "tcpFragment": {
     "enable": true,
-    "maxSleepMs": 10
+    "maxSleepMs": 10,
+    "target": "TCP_FRAGMENT_TARGET_FIRST_WRITE",
+    "minLen": 8,
+    "maxLen": 16,
+    "maxFragments": 2
 }
 ```
 

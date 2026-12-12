@@ -225,28 +225,110 @@ func TestServerSessionWriteRightAfterAccept(t *testing.T) {
 
 // ---------- STATE CHANGE ----------
 
-func TestClientPacketSessionOpensOnServerData(t *testing.T) {
-	s := newTestOpeningPacketSession(t)
-	if !s.isClientPacketSessionOpening() {
-		t.Fatalf("the session is not opening")
+func TestClientStreamSessionOpen(t *testing.T) {
+	tests := []struct {
+		name      string
+		seg       *segment
+		wantState sessionState
+	}{
+		{
+			name:      "open_session_response",
+			seg:       testSessionSegment(openSessionResponse, 1, common.StreamTransport),
+			wantState: sessionEstablished,
+		},
+		{
+			name: "server_data",
+			seg: func() *segment {
+				seg := testDataSegment(1, 0, []byte("payload"), common.StreamTransport)
+				seg.metadata.(*dataAckStruct).protocol = uint8(dataServerToClient)
+				return seg
+			}(),
+			wantState: sessionEstablished,
+		},
+		{
+			name: "server_low_entropy_data",
+			seg: func() *segment {
+				seg := testDataSegment(1, 0, []byte("payload"), common.StreamTransport)
+				seg.metadata.(*dataAckStruct).protocol = uint8(dataServerToClientLowEntropy)
+				return seg
+			}(),
+			wantState: sessionEstablished,
+		},
+		{
+			name: "server_ack",
+			seg: func() *segment {
+				seg := testDataSegment(1, 0, nil, common.StreamTransport)
+				seg.metadata.(*dataAckStruct).protocol = uint8(ackServerToClient)
+				return seg
+			}(),
+			wantState: sessionAttached,
+		},
 	}
-	if err := s.input(testServerDataSegment(0, []byte("payload"))); err != nil {
-		t.Fatalf("input() failed: %v", err)
-	}
-	if !s.isState(sessionEstablished) {
-		t.Errorf("a client packet session that received the server's data is not established")
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			s := NewSession(1, true, 1400, nil, nil)
+			s.transportProtocol = common.StreamTransport
+			s.forwardStateTo(sessionAttached)
+			if err := s.input(tc.seg); err != nil {
+				t.Fatalf("input() failed: %v", err)
+			}
+			if got := sessionState(s.state.Load()); got != tc.wantState {
+				t.Errorf("session state = %v, want %v", got, tc.wantState)
+			}
+		})
 	}
 }
 
-func TestClientPacketSessionDoesNotOpenOnServerAck(t *testing.T) {
-	s := newTestOpeningPacketSession(t)
-	ack := testServerDataSegment(0, nil)
-	ack.metadata.(*dataAckStruct).protocol = uint8(ackServerToClient)
-	if err := s.input(ack); err != nil {
-		t.Fatalf("input() failed: %v", err)
+func TestClientPacketSessionOpen(t *testing.T) {
+	tests := []struct {
+		name      string
+		seg       *segment
+		wantState sessionState
+	}{
+		{
+			name:      "open_session_response",
+			seg:       testSessionSegment(openSessionResponse, 1, common.PacketTransport),
+			wantState: sessionEstablished,
+		},
+		{
+			name:      "server_data",
+			seg:       testServerDataSegment(0, []byte("payload")),
+			wantState: sessionEstablished,
+		},
+		{
+			name: "server_low_entropy_data",
+			seg: func() *segment {
+				seg := testServerDataSegment(0, []byte("payload"))
+				seg.metadata.(*dataAckStruct).protocol = uint8(dataServerToClientLowEntropy)
+				return seg
+			}(),
+			wantState: sessionEstablished,
+		},
+		{
+			name: "server_ack",
+			seg: func() *segment {
+				seg := testServerDataSegment(0, nil)
+				seg.metadata.(*dataAckStruct).protocol = uint8(ackServerToClient)
+				return seg
+			}(),
+			wantState: sessionAttached,
+		},
 	}
-	if s.isState(sessionEstablished) {
-		t.Errorf("a client packet session that received the server's ACK is established; only data opens it")
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newTestOpeningPacketSession(t)
+			if !s.isClientPacketSessionOpening() {
+				t.Fatalf("the session is not opening")
+			}
+			if err := s.input(tc.seg); err != nil {
+				t.Fatalf("input() failed: %v", err)
+			}
+			if got := sessionState(s.state.Load()); got != tc.wantState {
+				t.Errorf("session state = %v, want %v", got, tc.wantState)
+			}
+		})
 	}
 }
 

@@ -310,6 +310,54 @@ func (ProxyProtocol) EnumDescriptor() ([]byte, []int) {
 	return file_appctl_proto_base_proto_rawDescGZIP(), []int{4}
 }
 
+type TCPFragmentTarget int32
+
+const (
+	// Fragment all session-control segments.
+	TCPFragmentTarget_TCP_FRAGMENT_TARGET_SESSION TCPFragmentTarget = 0
+	// Fragment only the first outbound segment on each TCP connection.
+	TCPFragmentTarget_TCP_FRAGMENT_TARGET_FIRST_WRITE TCPFragmentTarget = 1
+)
+
+// Enum value maps for TCPFragmentTarget.
+var (
+	TCPFragmentTarget_name = map[int32]string{
+		0: "TCP_FRAGMENT_TARGET_SESSION",
+		1: "TCP_FRAGMENT_TARGET_FIRST_WRITE",
+	}
+	TCPFragmentTarget_value = map[string]int32{
+		"TCP_FRAGMENT_TARGET_SESSION":     0,
+		"TCP_FRAGMENT_TARGET_FIRST_WRITE": 1,
+	}
+)
+
+func (x TCPFragmentTarget) Enum() *TCPFragmentTarget {
+	p := new(TCPFragmentTarget)
+	*p = x
+	return p
+}
+
+func (x TCPFragmentTarget) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (TCPFragmentTarget) Descriptor() protoreflect.EnumDescriptor {
+	return file_appctl_proto_base_proto_enumTypes[5].Descriptor()
+}
+
+func (TCPFragmentTarget) Type() protoreflect.EnumType {
+	return &file_appctl_proto_base_proto_enumTypes[5]
+}
+
+func (x TCPFragmentTarget) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use TCPFragmentTarget.Descriptor instead.
+func (TCPFragmentTarget) EnumDescriptor() ([]byte, []int) {
+	return file_appctl_proto_base_proto_rawDescGZIP(), []int{5}
+}
+
 type NonceType int32
 
 const (
@@ -352,11 +400,11 @@ func (x NonceType) String() string {
 }
 
 func (NonceType) Descriptor() protoreflect.EnumDescriptor {
-	return file_appctl_proto_base_proto_enumTypes[5].Descriptor()
+	return file_appctl_proto_base_proto_enumTypes[6].Descriptor()
 }
 
 func (NonceType) Type() protoreflect.EnumType {
-	return &file_appctl_proto_base_proto_enumTypes[5]
+	return &file_appctl_proto_base_proto_enumTypes[6]
 }
 
 func (x NonceType) Number() protoreflect.EnumNumber {
@@ -365,7 +413,7 @@ func (x NonceType) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use NonceType.Descriptor instead.
 func (NonceType) EnumDescriptor() ([]byte, []int) {
-	return file_appctl_proto_base_proto_rawDescGZIP(), []int{5}
+	return file_appctl_proto_base_proto_rawDescGZIP(), []int{6}
 }
 
 type LowEntropyMode int32
@@ -416,11 +464,11 @@ func (x LowEntropyMode) String() string {
 }
 
 func (LowEntropyMode) Descriptor() protoreflect.EnumDescriptor {
-	return file_appctl_proto_base_proto_enumTypes[6].Descriptor()
+	return file_appctl_proto_base_proto_enumTypes[7].Descriptor()
 }
 
 func (LowEntropyMode) Type() protoreflect.EnumType {
-	return &file_appctl_proto_base_proto_enumTypes[6]
+	return &file_appctl_proto_base_proto_enumTypes[7]
 }
 
 func (x LowEntropyMode) Number() protoreflect.EnumNumber {
@@ -429,7 +477,7 @@ func (x LowEntropyMode) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use LowEntropyMode.Descriptor instead.
 func (LowEntropyMode) EnumDescriptor() ([]byte, []int) {
-	return file_appctl_proto_base_proto_rawDescGZIP(), []int{6}
+	return file_appctl_proto_base_proto_rawDescGZIP(), []int{7}
 }
 
 type LowEntropyMaskRotation int32
@@ -554,11 +602,11 @@ func (x LowEntropyMaskRotation) String() string {
 }
 
 func (LowEntropyMaskRotation) Descriptor() protoreflect.EnumDescriptor {
-	return file_appctl_proto_base_proto_enumTypes[7].Descriptor()
+	return file_appctl_proto_base_proto_enumTypes[8].Descriptor()
 }
 
 func (LowEntropyMaskRotation) Type() protoreflect.EnumType {
-	return &file_appctl_proto_base_proto_enumTypes[7]
+	return &file_appctl_proto_base_proto_enumTypes[8]
 }
 
 func (x LowEntropyMaskRotation) Number() protoreflect.EnumNumber {
@@ -567,7 +615,7 @@ func (x LowEntropyMaskRotation) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use LowEntropyMaskRotation.Descriptor instead.
 func (LowEntropyMaskRotation) EnumDescriptor() ([]byte, []int) {
-	return file_appctl_proto_base_proto_rawDescGZIP(), []int{7}
+	return file_appctl_proto_base_proto_rawDescGZIP(), []int{8}
 }
 
 type AppStatusMsg struct {
@@ -983,9 +1031,22 @@ type TCPFragment struct {
 	// Enable additional TCP fragmentation.
 	Enable *bool `protobuf:"varint,1,opt,name=enable,proto3,oneof" json:"enable,omitempty"`
 	// Max sleep time in milliseconds between sending two fragments.
-	// This value can't exceed 100.
+	// This value can't exceed 100. When > 0, actual sleep is in [1, maxSleepMs].
 	// If not set, a reasonable default value is used.
-	MaxSleepMs    *int32 `protobuf:"varint,2,opt,name=maxSleepMs,proto3,oneof" json:"maxSleepMs,omitempty"`
+	MaxSleepMs *int32 `protobuf:"varint,2,opt,name=maxSleepMs,proto3,oneof" json:"maxSleepMs,omitempty"`
+	// Which outbound segments on a TCP connection are fragmented.
+	Target *TCPFragmentTarget `protobuf:"varint,3,opt,name=target,proto3,enum=mieru.appctl.TCPFragmentTarget,oneof" json:"target,omitempty"`
+	// Minimum fragment size in bytes for each non-final fragment.
+	// Valid range is [0, 1024]. 0 uses automatic sizing.
+	MinLen *int32 `protobuf:"varint,4,opt,name=minLen,proto3,oneof" json:"minLen,omitempty"`
+	// Maximum fragment size in bytes for each non-final fragment.
+	// Valid range is [0, 1024]. 0 uses automatic sizing.
+	MaxLen *int32 `protobuf:"varint,5,opt,name=maxLen,proto3,oneof" json:"maxLen,omitempty"`
+	// Maximum number of fragments per fragmented segment.
+	// 0 uses the default maximum fragment count.
+	// Otherwise, valid range is [2, 16]: at most (maxFragments - 1) leading
+	// fragments use [minLen, maxLen], and the final fragment sends the remainder.
+	MaxFragments  *int32 `protobuf:"varint,6,opt,name=maxFragments,proto3,oneof" json:"maxFragments,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1030,6 +1091,34 @@ func (x *TCPFragment) GetEnable() bool {
 func (x *TCPFragment) GetMaxSleepMs() int32 {
 	if x != nil && x.MaxSleepMs != nil {
 		return *x.MaxSleepMs
+	}
+	return 0
+}
+
+func (x *TCPFragment) GetTarget() TCPFragmentTarget {
+	if x != nil && x.Target != nil {
+		return *x.Target
+	}
+	return TCPFragmentTarget_TCP_FRAGMENT_TARGET_SESSION
+}
+
+func (x *TCPFragment) GetMinLen() int32 {
+	if x != nil && x.MinLen != nil {
+		return *x.MinLen
+	}
+	return 0
+}
+
+func (x *TCPFragment) GetMaxLen() int32 {
+	if x != nil && x.MaxLen != nil {
+		return *x.MaxLen
+	}
+	return 0
+}
+
+func (x *TCPFragment) GetMaxFragments() int32 {
+	if x != nil && x.MaxFragments != nil {
+		return *x.MaxFragments
 	}
 	return 0
 }
@@ -1298,14 +1387,22 @@ const file_appctl_proto_base_proto_rawDesc = "" +
 	"\x06_nonceB\n" +
 	"\n" +
 	"\b_paddingB\r\n" +
-	"\v_lowEntropy\"i\n" +
+	"\v_lowEntropy\"\xbc\x02\n" +
 	"\vTCPFragment\x12\x1b\n" +
 	"\x06enable\x18\x01 \x01(\bH\x00R\x06enable\x88\x01\x01\x12#\n" +
 	"\n" +
 	"maxSleepMs\x18\x02 \x01(\x05H\x01R\n" +
-	"maxSleepMs\x88\x01\x01B\t\n" +
+	"maxSleepMs\x88\x01\x01\x12<\n" +
+	"\x06target\x18\x03 \x01(\x0e2\x1f.mieru.appctl.TCPFragmentTargetH\x02R\x06target\x88\x01\x01\x12\x1b\n" +
+	"\x06minLen\x18\x04 \x01(\x05H\x03R\x06minLen\x88\x01\x01\x12\x1b\n" +
+	"\x06maxLen\x18\x05 \x01(\x05H\x04R\x06maxLen\x88\x01\x01\x12'\n" +
+	"\fmaxFragments\x18\x06 \x01(\x05H\x05R\fmaxFragments\x88\x01\x01B\t\n" +
 	"\a_enableB\r\n" +
-	"\v_maxSleepMs\"\x94\x02\n" +
+	"\v_maxSleepMsB\t\n" +
+	"\a_targetB\t\n" +
+	"\a_minLenB\t\n" +
+	"\a_maxLenB\x0f\n" +
+	"\r_maxFragments\"\x94\x02\n" +
 	"\fNoncePattern\x120\n" +
 	"\x04type\x18\x01 \x01(\x0e2\x17.mieru.appctl.NonceTypeH\x00R\x04type\x88\x01\x01\x125\n" +
 	"\x13applyToAllUDPPacket\x18\x02 \x01(\bH\x01R\x13applyToAllUDPPacket\x88\x01\x01\x12\x1b\n" +
@@ -1353,7 +1450,10 @@ const file_appctl_proto_base_proto_rawDesc = "" +
 	"\x03TCP\x10\x02*F\n" +
 	"\rProxyProtocol\x12\x1a\n" +
 	"\x16UNKNOWN_PROXY_PROTOCOL\x10\x00\x12\x19\n" +
-	"\x15SOCKS5_PROXY_PROTOCOL\x10\x01*s\n" +
+	"\x15SOCKS5_PROXY_PROTOCOL\x10\x01*Y\n" +
+	"\x11TCPFragmentTarget\x12\x1f\n" +
+	"\x1bTCP_FRAGMENT_TARGET_SESSION\x10\x00\x12#\n" +
+	"\x1fTCP_FRAGMENT_TARGET_FIRST_WRITE\x10\x01*s\n" +
 	"\tNonceType\x12\x15\n" +
 	"\x11NONCE_TYPE_RANDOM\x10\x00\x12\x18\n" +
 	"\x14NONCE_TYPE_PRINTABLE\x10\x01\x12\x1f\n" +
@@ -1411,7 +1511,7 @@ func file_appctl_proto_base_proto_rawDescGZIP() []byte {
 	return file_appctl_proto_base_proto_rawDescData
 }
 
-var file_appctl_proto_base_proto_enumTypes = make([]protoimpl.EnumInfo, 8)
+var file_appctl_proto_base_proto_enumTypes = make([]protoimpl.EnumInfo, 9)
 var file_appctl_proto_base_proto_msgTypes = make([]protoimpl.MessageInfo, 10)
 var file_appctl_proto_base_proto_goTypes = []any{
 	(AppStatus)(0),              // 0: mieru.appctl.AppStatus
@@ -1419,36 +1519,38 @@ var file_appctl_proto_base_proto_goTypes = []any{
 	(DualStack)(0),              // 2: mieru.appctl.DualStack
 	(TransportProtocol)(0),      // 3: mieru.appctl.TransportProtocol
 	(ProxyProtocol)(0),          // 4: mieru.appctl.ProxyProtocol
-	(NonceType)(0),              // 5: mieru.appctl.NonceType
-	(LowEntropyMode)(0),         // 6: mieru.appctl.LowEntropyMode
-	(LowEntropyMaskRotation)(0), // 7: mieru.appctl.LowEntropyMaskRotation
-	(*AppStatusMsg)(nil),        // 8: mieru.appctl.AppStatusMsg
-	(*PortBinding)(nil),         // 9: mieru.appctl.PortBinding
-	(*User)(nil),                // 10: mieru.appctl.User
-	(*Quota)(nil),               // 11: mieru.appctl.Quota
-	(*Auth)(nil),                // 12: mieru.appctl.Auth
-	(*TrafficPattern)(nil),      // 13: mieru.appctl.TrafficPattern
-	(*TCPFragment)(nil),         // 14: mieru.appctl.TCPFragment
-	(*NoncePattern)(nil),        // 15: mieru.appctl.NoncePattern
-	(*PaddingPattern)(nil),      // 16: mieru.appctl.PaddingPattern
-	(*LowEntropyPattern)(nil),   // 17: mieru.appctl.LowEntropyPattern
+	(TCPFragmentTarget)(0),      // 5: mieru.appctl.TCPFragmentTarget
+	(NonceType)(0),              // 6: mieru.appctl.NonceType
+	(LowEntropyMode)(0),         // 7: mieru.appctl.LowEntropyMode
+	(LowEntropyMaskRotation)(0), // 8: mieru.appctl.LowEntropyMaskRotation
+	(*AppStatusMsg)(nil),        // 9: mieru.appctl.AppStatusMsg
+	(*PortBinding)(nil),         // 10: mieru.appctl.PortBinding
+	(*User)(nil),                // 11: mieru.appctl.User
+	(*Quota)(nil),               // 12: mieru.appctl.Quota
+	(*Auth)(nil),                // 13: mieru.appctl.Auth
+	(*TrafficPattern)(nil),      // 14: mieru.appctl.TrafficPattern
+	(*TCPFragment)(nil),         // 15: mieru.appctl.TCPFragment
+	(*NoncePattern)(nil),        // 16: mieru.appctl.NoncePattern
+	(*PaddingPattern)(nil),      // 17: mieru.appctl.PaddingPattern
+	(*LowEntropyPattern)(nil),   // 18: mieru.appctl.LowEntropyPattern
 }
 var file_appctl_proto_base_proto_depIdxs = []int32{
 	0,  // 0: mieru.appctl.AppStatusMsg.status:type_name -> mieru.appctl.AppStatus
 	3,  // 1: mieru.appctl.PortBinding.protocol:type_name -> mieru.appctl.TransportProtocol
-	11, // 2: mieru.appctl.User.quotas:type_name -> mieru.appctl.Quota
-	14, // 3: mieru.appctl.TrafficPattern.tcpFragment:type_name -> mieru.appctl.TCPFragment
-	15, // 4: mieru.appctl.TrafficPattern.nonce:type_name -> mieru.appctl.NoncePattern
-	16, // 5: mieru.appctl.TrafficPattern.padding:type_name -> mieru.appctl.PaddingPattern
-	17, // 6: mieru.appctl.TrafficPattern.lowEntropy:type_name -> mieru.appctl.LowEntropyPattern
-	5,  // 7: mieru.appctl.NoncePattern.type:type_name -> mieru.appctl.NonceType
-	6,  // 8: mieru.appctl.LowEntropyPattern.mode:type_name -> mieru.appctl.LowEntropyMode
-	7,  // 9: mieru.appctl.LowEntropyPattern.maskRotation:type_name -> mieru.appctl.LowEntropyMaskRotation
-	10, // [10:10] is the sub-list for method output_type
-	10, // [10:10] is the sub-list for method input_type
-	10, // [10:10] is the sub-list for extension type_name
-	10, // [10:10] is the sub-list for extension extendee
-	0,  // [0:10] is the sub-list for field type_name
+	12, // 2: mieru.appctl.User.quotas:type_name -> mieru.appctl.Quota
+	15, // 3: mieru.appctl.TrafficPattern.tcpFragment:type_name -> mieru.appctl.TCPFragment
+	16, // 4: mieru.appctl.TrafficPattern.nonce:type_name -> mieru.appctl.NoncePattern
+	17, // 5: mieru.appctl.TrafficPattern.padding:type_name -> mieru.appctl.PaddingPattern
+	18, // 6: mieru.appctl.TrafficPattern.lowEntropy:type_name -> mieru.appctl.LowEntropyPattern
+	5,  // 7: mieru.appctl.TCPFragment.target:type_name -> mieru.appctl.TCPFragmentTarget
+	6,  // 8: mieru.appctl.NoncePattern.type:type_name -> mieru.appctl.NonceType
+	7,  // 9: mieru.appctl.LowEntropyPattern.mode:type_name -> mieru.appctl.LowEntropyMode
+	8,  // 10: mieru.appctl.LowEntropyPattern.maskRotation:type_name -> mieru.appctl.LowEntropyMaskRotation
+	11, // [11:11] is the sub-list for method output_type
+	11, // [11:11] is the sub-list for method input_type
+	11, // [11:11] is the sub-list for extension type_name
+	11, // [11:11] is the sub-list for extension extendee
+	0,  // [0:11] is the sub-list for field type_name
 }
 
 func init() { file_appctl_proto_base_proto_init() }
@@ -1471,7 +1573,7 @@ func file_appctl_proto_base_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_appctl_proto_base_proto_rawDesc), len(file_appctl_proto_base_proto_rawDesc)),
-			NumEnums:      8,
+			NumEnums:      9,
 			NumMessages:   10,
 			NumExtensions: 0,
 			NumServices:   0,

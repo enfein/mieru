@@ -29,8 +29,12 @@ func TestExplicitValuesPreserved(t *testing.T) {
 		Seed:      proto.Int32(12345),
 		UnlockAll: proto.Bool(true),
 		TcpFragment: &appctlpb.TCPFragment{
-			Enable:     proto.Bool(true),
-			MaxSleepMs: proto.Int32(50),
+			Enable:       proto.Bool(true),
+			MaxSleepMs:   proto.Int32(50),
+			Target:       appctlpb.TCPFragmentTarget_TCP_FRAGMENT_TARGET_FIRST_WRITE.Enum(),
+			MinLen:       proto.Int32(8),
+			MaxLen:       proto.Int32(16),
+			MaxFragments: proto.Int32(2),
 		},
 		Nonce: &appctlpb.NoncePattern{
 			Type:                appctlpb.NonceType_NONCE_TYPE_PRINTABLE.Enum(),
@@ -61,6 +65,18 @@ func TestExplicitValuesPreserved(t *testing.T) {
 	}
 	if cfg.effective.TcpFragment.GetMaxSleepMs() != 50 {
 		t.Errorf("expected tcpFragment.maxSleepMs 50, got %d", cfg.effective.TcpFragment.GetMaxSleepMs())
+	}
+	if cfg.effective.TcpFragment.GetTarget() != appctlpb.TCPFragmentTarget_TCP_FRAGMENT_TARGET_FIRST_WRITE {
+		t.Errorf("expected tcpFragment.target FIRST_WRITE, got %v", cfg.effective.TcpFragment.GetTarget())
+	}
+	if cfg.effective.TcpFragment.GetMinLen() != 8 {
+		t.Errorf("expected tcpFragment.minLen 8, got %d", cfg.effective.TcpFragment.GetMinLen())
+	}
+	if cfg.effective.TcpFragment.GetMaxLen() != 16 {
+		t.Errorf("expected tcpFragment.maxLen 16, got %d", cfg.effective.TcpFragment.GetMaxLen())
+	}
+	if cfg.effective.TcpFragment.GetMaxFragments() != 2 {
+		t.Errorf("expected tcpFragment.maxFragments 2, got %d", cfg.effective.TcpFragment.GetMaxFragments())
 	}
 	if cfg.effective.Nonce.GetType() != appctlpb.NonceType_NONCE_TYPE_PRINTABLE {
 		t.Errorf("expected nonce.type PRINTABLE, got %v", cfg.effective.Nonce.GetType())
@@ -102,6 +118,18 @@ func TestImplicitValuesGenerated(t *testing.T) {
 	}
 	if cfg.effective.TcpFragment.MaxSleepMs == nil {
 		t.Error("expected tcpFragment.maxSleepMs to be generated")
+	}
+	if cfg.effective.TcpFragment.Target == nil {
+		t.Error("expected tcpFragment.target to be generated")
+	}
+	if cfg.effective.TcpFragment.MinLen == nil {
+		t.Error("expected tcpFragment.minLen to be generated")
+	}
+	if cfg.effective.TcpFragment.MaxLen == nil {
+		t.Error("expected tcpFragment.maxLen to be generated")
+	}
+	if cfg.effective.TcpFragment.MaxFragments == nil {
+		t.Error("expected tcpFragment.maxFragments to be generated")
 	}
 
 	// NoncePattern should be initialized
@@ -145,25 +173,97 @@ func TestImplicitValuesGenerated(t *testing.T) {
 }
 
 func TestPartialTCPFragmentPreserved(t *testing.T) {
-	// When only some TCPFragment fields are set, preserve those and generate others
-	origin := &appctlpb.TrafficPattern{
-		Seed: proto.Int32(42),
-		TcpFragment: &appctlpb.TCPFragment{
-			Enable: proto.Bool(true),
-			// MaxSleepMs not set
+	cases := []struct {
+		name      string
+		unlockAll bool
+		fragment  *appctlpb.TCPFragment
+	}{
+		{
+			name: "only_enable",
+			fragment: &appctlpb.TCPFragment{
+				Enable: proto.Bool(true),
+			},
+		},
+		{
+			name:      "only_max_len_small_unlock_all",
+			unlockAll: true,
+			fragment: &appctlpb.TCPFragment{
+				Enable: proto.Bool(true),
+				MaxLen: proto.Int32(12),
+			},
+		},
+		{
+			name:      "only_max_len_zero_unlock_all",
+			unlockAll: true,
+			fragment: &appctlpb.TCPFragment{
+				MaxLen: proto.Int32(0),
+			},
+		},
+		{
+			name:      "only_min_len_large_unlock_all",
+			unlockAll: true,
+			fragment: &appctlpb.TCPFragment{
+				Enable: proto.Bool(true),
+				MinLen: proto.Int32(600),
+			},
+		},
+		{
+			name:      "only_min_len_max_bound_unlock_all",
+			unlockAll: true,
+			fragment: &appctlpb.TCPFragment{
+				MinLen: proto.Int32(maxTCPFragmentLen),
+			},
+		},
+		{
+			name: "only_min_len_conservative",
+			fragment: &appctlpb.TCPFragment{
+				Enable: proto.Bool(true),
+				MinLen: proto.Int32(20),
+			},
+		},
+		{
+			name: "only_target_and_max_fragments",
+			fragment: &appctlpb.TCPFragment{
+				Target:       appctlpb.TCPFragmentTarget_TCP_FRAGMENT_TARGET_FIRST_WRITE.Enum(),
+				MaxFragments: proto.Int32(3),
+			},
 		},
 	}
 
-	cfg, _ := NewConfig(origin)
-
-	// Enable should be preserved
-	if cfg.effective.TcpFragment.GetEnable() != true {
-		t.Errorf("expected tcpFragment.enable to be preserved as true, got %v", cfg.effective.TcpFragment.GetEnable())
-	}
-
-	// MaxSleepMs should be generated
-	if cfg.effective.TcpFragment.MaxSleepMs == nil {
-		t.Error("expected tcpFragment.maxSleepMs to be generated")
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			origin := &appctlpb.TrafficPattern{
+				Seed:        proto.Int32(42),
+				UnlockAll:   proto.Bool(tc.unlockAll),
+				TcpFragment: tc.fragment,
+			}
+			cfg, err := NewConfig(origin)
+			if err != nil {
+				t.Fatalf("NewConfig() failed: %v", err)
+			}
+			got := cfg.effective.TcpFragment
+			if got.Enable == nil || got.MaxSleepMs == nil || got.Target == nil || got.MinLen == nil || got.MaxLen == nil || got.MaxFragments == nil {
+				t.Fatalf("expected all TCPFragment fields to be populated, got %v", got)
+			}
+			if tc.fragment.Enable != nil && got.GetEnable() != tc.fragment.GetEnable() {
+				t.Errorf("enable = %v, want %v", got.GetEnable(), tc.fragment.GetEnable())
+			}
+			if tc.fragment.Target != nil && got.GetTarget() != tc.fragment.GetTarget() {
+				t.Errorf("target = %v, want %v", got.GetTarget(), tc.fragment.GetTarget())
+			}
+			if tc.fragment.MinLen != nil && got.GetMinLen() != tc.fragment.GetMinLen() {
+				t.Errorf("minLen = %d, want %d", got.GetMinLen(), tc.fragment.GetMinLen())
+			}
+			if tc.fragment.MaxLen != nil && got.GetMaxLen() != tc.fragment.GetMaxLen() {
+				t.Errorf("maxLen = %d, want %d", got.GetMaxLen(), tc.fragment.GetMaxLen())
+			}
+			if tc.fragment.MaxFragments != nil && got.GetMaxFragments() != tc.fragment.GetMaxFragments() {
+				t.Errorf("maxFragments = %d, want %d", got.GetMaxFragments(), tc.fragment.GetMaxFragments())
+			}
+			if err := Validate(cfg.Effective()); err != nil {
+				t.Errorf("Validate(Effective()) failed: %v (effective=%v)", err, got)
+			}
+		})
 	}
 }
 
@@ -247,6 +347,18 @@ func TestDeterministicGeneration(t *testing.T) {
 	if cfg1.effective.TcpFragment.GetMaxSleepMs() != cfg2.effective.TcpFragment.GetMaxSleepMs() {
 		t.Error("tcpFragment.maxSleepMs should be deterministic")
 	}
+	if cfg1.effective.TcpFragment.GetTarget() != cfg2.effective.TcpFragment.GetTarget() {
+		t.Error("tcpFragment.target should be deterministic")
+	}
+	if cfg1.effective.TcpFragment.GetMinLen() != cfg2.effective.TcpFragment.GetMinLen() {
+		t.Error("tcpFragment.minLen should be deterministic")
+	}
+	if cfg1.effective.TcpFragment.GetMaxLen() != cfg2.effective.TcpFragment.GetMaxLen() {
+		t.Error("tcpFragment.maxLen should be deterministic")
+	}
+	if cfg1.effective.TcpFragment.GetMaxFragments() != cfg2.effective.TcpFragment.GetMaxFragments() {
+		t.Error("tcpFragment.maxFragments should be deterministic")
+	}
 	if cfg1.effective.Nonce.GetType() != cfg2.effective.Nonce.GetType() {
 		t.Error("nonce.type should be deterministic")
 	}
@@ -291,14 +403,17 @@ func TestMinLenMaxLen(t *testing.T) {
 			minLen := cfg.effective.Nonce.GetMinLen()
 			maxLen := cfg.effective.Nonce.GetMaxLen()
 
-			if minLen < 0 || minLen > 12 {
-				t.Errorf("seed=%d, unlockAll=%v: minLen (%d) is out of range [0, 12]", seed, unlockAll, minLen)
+			if minLen < 0 || minLen > maxNoncePatternLen {
+				t.Errorf("seed=%d, unlockAll=%v: minLen (%d) is out of range", seed, unlockAll, minLen)
 			}
-			if maxLen < 0 || maxLen > 12 {
-				t.Errorf("seed=%d, unlockAll=%v: maxLen (%d) is out of range [0, 12]", seed, unlockAll, maxLen)
+			if maxLen < 0 || maxLen > maxNoncePatternLen {
+				t.Errorf("seed=%d, unlockAll=%v: maxLen (%d) is out of range", seed, unlockAll, maxLen)
 			}
 			if minLen > maxLen {
 				t.Errorf("seed=%d, unlockAll=%v: minLen (%d) > maxLen (%d)", seed, unlockAll, minLen, maxLen)
+			}
+			if err := Validate(cfg.Effective()); err != nil {
+				t.Errorf("seed=%d, unlockAll=%v: Validate(Effective()) failed: %v", seed, unlockAll, err)
 			}
 		}
 	}
@@ -308,8 +423,12 @@ func TestEncodeDecode(t *testing.T) {
 	origin := &appctlpb.TrafficPattern{
 		UnlockAll: proto.Bool(true),
 		TcpFragment: &appctlpb.TCPFragment{
-			Enable:     proto.Bool(true),
-			MaxSleepMs: proto.Int32(50),
+			Enable:       proto.Bool(true),
+			MaxSleepMs:   proto.Int32(50),
+			Target:       appctlpb.TCPFragmentTarget_TCP_FRAGMENT_TARGET_FIRST_WRITE.Enum(),
+			MinLen:       proto.Int32(6),
+			MaxLen:       proto.Int32(12),
+			MaxFragments: proto.Int32(3),
 		},
 		Nonce: &appctlpb.NoncePattern{
 			Type:                appctlpb.NonceType_NONCE_TYPE_PRINTABLE.Enum(),
@@ -347,6 +466,18 @@ func TestEncodeDecode(t *testing.T) {
 	}
 	if restored.TcpFragment.GetMaxSleepMs() != origin.TcpFragment.GetMaxSleepMs() {
 		t.Errorf("tcpFragment.maxSleepMs mismatch: expected %d, got %d", origin.TcpFragment.GetMaxSleepMs(), restored.TcpFragment.GetMaxSleepMs())
+	}
+	if restored.TcpFragment.GetTarget() != origin.TcpFragment.GetTarget() {
+		t.Errorf("tcpFragment.target mismatch: expected %v, got %v", origin.TcpFragment.GetTarget(), restored.TcpFragment.GetTarget())
+	}
+	if restored.TcpFragment.GetMinLen() != origin.TcpFragment.GetMinLen() {
+		t.Errorf("tcpFragment.minLen mismatch: expected %d, got %d", origin.TcpFragment.GetMinLen(), restored.TcpFragment.GetMinLen())
+	}
+	if restored.TcpFragment.GetMaxLen() != origin.TcpFragment.GetMaxLen() {
+		t.Errorf("tcpFragment.maxLen mismatch: expected %d, got %d", origin.TcpFragment.GetMaxLen(), restored.TcpFragment.GetMaxLen())
+	}
+	if restored.TcpFragment.GetMaxFragments() != origin.TcpFragment.GetMaxFragments() {
+		t.Errorf("tcpFragment.maxFragments mismatch: expected %d, got %d", origin.TcpFragment.GetMaxFragments(), restored.TcpFragment.GetMaxFragments())
 	}
 	if restored.Nonce.GetType() != origin.Nonce.GetType() {
 		t.Errorf("nonce.type mismatch: expected %v, got %v", origin.Nonce.GetType(), restored.Nonce.GetType())
@@ -424,29 +555,160 @@ func TestValidate(t *testing.T) {
 			wantErrString: "is negative",
 		},
 		{
-			name: "valid_nonce_pattern",
+			name: "valid_tcp_fragment_extended_fields",
 			pattern: &appctlpb.TrafficPattern{
-				Nonce: &appctlpb.NoncePattern{
-					MinLen: proto.Int32(12),
-					MaxLen: proto.Int32(12),
+				TcpFragment: &appctlpb.TCPFragment{
+					Enable:       proto.Bool(true),
+					MaxSleepMs:   proto.Int32(10),
+					Target:       appctlpb.TCPFragmentTarget_TCP_FRAGMENT_TARGET_FIRST_WRITE.Enum(),
+					MinLen:       proto.Int32(8),
+					MaxLen:       proto.Int32(16),
+					MaxFragments: proto.Int32(2),
 				},
 			},
 			wantErrString: "",
 		},
 		{
-			name: "nonce_max_len_exceeds_12",
+			name: "valid_tcp_fragment_min_len_with_auto_max_len",
+			pattern: &appctlpb.TrafficPattern{
+				TcpFragment: &appctlpb.TCPFragment{
+					Enable: proto.Bool(true),
+					MinLen: proto.Int32(24),
+					MaxLen: proto.Int32(0),
+				},
+			},
+			wantErrString: "",
+		},
+		{
+			name: "valid_tcp_fragment_auto_min_len_with_max_len",
+			pattern: &appctlpb.TrafficPattern{
+				TcpFragment: &appctlpb.TCPFragment{
+					Enable:       proto.Bool(true),
+					MinLen:       proto.Int32(0),
+					MaxLen:       proto.Int32(16),
+					MaxFragments: proto.Int32(0),
+				},
+			},
+			wantErrString: "",
+		},
+		{
+			name: "valid_tcp_fragment_boundary_values",
+			pattern: &appctlpb.TrafficPattern{
+				TcpFragment: &appctlpb.TCPFragment{
+					Enable:       proto.Bool(true),
+					MinLen:       proto.Int32(maxTCPFragmentLen),
+					MaxLen:       proto.Int32(maxTCPFragmentLen),
+					MaxFragments: proto.Int32(maxTCPFragments),
+				},
+			},
+			wantErrString: "",
+		},
+		{
+			name: "tcp_fragment_target_invalid",
+			pattern: &appctlpb.TrafficPattern{
+				TcpFragment: &appctlpb.TCPFragment{
+					Target: appctlpb.TCPFragmentTarget(3).Enum(),
+				},
+			},
+			wantErrString: "target 3 is invalid",
+		},
+		{
+			name: "tcp_fragment_min_len_negative",
+			pattern: &appctlpb.TrafficPattern{
+				TcpFragment: &appctlpb.TCPFragment{
+					MinLen: proto.Int32(-1),
+				},
+			},
+			wantErrString: "minLen -1 is negative",
+		},
+		{
+			name: "tcp_fragment_min_len_exceeds_max",
+			pattern: &appctlpb.TrafficPattern{
+				TcpFragment: &appctlpb.TCPFragment{
+					MinLen: proto.Int32(maxTCPFragmentLen + 1),
+				},
+			},
+			wantErrString: "minLen 1025 exceeds maximum value 1024",
+		},
+		{
+			name: "tcp_fragment_max_len_negative",
+			pattern: &appctlpb.TrafficPattern{
+				TcpFragment: &appctlpb.TCPFragment{
+					MaxLen: proto.Int32(-1),
+				},
+			},
+			wantErrString: "maxLen -1 is negative",
+		},
+		{
+			name: "tcp_fragment_max_len_exceeds_max",
+			pattern: &appctlpb.TrafficPattern{
+				TcpFragment: &appctlpb.TCPFragment{
+					MaxLen: proto.Int32(maxTCPFragmentLen + 1),
+				},
+			},
+			wantErrString: "maxLen 1025 exceeds maximum value 1024",
+		},
+		{
+			name: "tcp_fragment_min_len_greater_than_max_len",
+			pattern: &appctlpb.TrafficPattern{
+				TcpFragment: &appctlpb.TCPFragment{
+					MinLen: proto.Int32(20),
+					MaxLen: proto.Int32(16),
+				},
+			},
+			wantErrString: "minLen 20 is greater than maxLen 16",
+		},
+		{
+			name: "tcp_fragment_max_fragments_negative",
+			pattern: &appctlpb.TrafficPattern{
+				TcpFragment: &appctlpb.TCPFragment{
+					MaxFragments: proto.Int32(-1),
+				},
+			},
+			wantErrString: "maxFragments -1 is negative",
+		},
+		{
+			name: "tcp_fragment_max_fragments_one",
+			pattern: &appctlpb.TrafficPattern{
+				TcpFragment: &appctlpb.TCPFragment{
+					MaxFragments: proto.Int32(1),
+				},
+			},
+			wantErrString: "maxFragments 1 must be 0 or at least 2",
+		},
+		{
+			name: "tcp_fragment_max_fragments_exceeds_max",
+			pattern: &appctlpb.TrafficPattern{
+				TcpFragment: &appctlpb.TCPFragment{
+					MaxFragments: proto.Int32(maxTCPFragments + 1),
+				},
+			},
+			wantErrString: "maxFragments 17 exceeds maximum value 16",
+		},
+		{
+			name: "valid_nonce_pattern",
 			pattern: &appctlpb.TrafficPattern{
 				Nonce: &appctlpb.NoncePattern{
-					MaxLen: proto.Int32(13),
+					MinLen: proto.Int32(maxNoncePatternLen),
+					MaxLen: proto.Int32(maxNoncePatternLen),
+				},
+			},
+			wantErrString: "",
+		},
+		{
+			name: "invalid_nonce_max_len",
+			pattern: &appctlpb.TrafficPattern{
+				Nonce: &appctlpb.NoncePattern{
+					MaxLen: proto.Int32(maxNoncePatternLen + 1),
 				},
 			},
 			wantErrString: "maxLen 13 exceeds maximum value 12",
 		},
 		{
-			name: "nonce_min_len_exceeds_12",
+			name: "invalid_nonce_min_len",
 			pattern: &appctlpb.TrafficPattern{
 				Nonce: &appctlpb.NoncePattern{
-					MinLen: proto.Int32(13),
+					MinLen: proto.Int32(maxNoncePatternLen + 1),
 				},
 			},
 			wantErrString: "minLen 13 exceeds maximum value 12",
@@ -500,7 +762,7 @@ func TestValidate(t *testing.T) {
 			wantErrString: "",
 		},
 		{
-			name: "custom_hex_string_exceeds_12_bytes",
+			name: "custom_hex_string_exceeds_max_length",
 			pattern: &appctlpb.TrafficPattern{
 				Nonce: &appctlpb.NoncePattern{
 					Type:             appctlpb.NonceType_NONCE_TYPE_FIXED.Enum(),

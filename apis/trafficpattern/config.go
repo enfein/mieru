@@ -27,7 +27,13 @@ import (
 )
 
 const (
-	maxPaddingLen = 255
+	maxPaddingLen           = 255
+	maxNoncePatternLen      = 12
+	maxTCPFragmentSleepMs   = 100
+	maxTCPFragmentLen       = 1024
+	implicitMaxTCPFragLen   = 64
+	maxTCPFragments         = 16
+	implicitMaxTCPFragments = 8
 )
 
 // Config stores the traffic pattern configuration.
@@ -136,11 +142,58 @@ func (c *Config) generateTCPFragment(seed int, unlockAll bool) {
 
 	if c.original.TcpFragment == nil || c.original.TcpFragment.MaxSleepMs == nil {
 		if unlockAll {
-			maxRange := 100
-			// Generate a random number in [1, 100]
-			f.MaxSleepMs = proto.Int32(int32(rng.FixedInt(maxRange, fmt.Sprintf("%d:tcpFragment.maxSleepMs", seed))) + 1)
+			// Generate a random number in [1, maxTCPFragmentSleepMs]
+			f.MaxSleepMs = proto.Int32(int32(rng.FixedInt(maxTCPFragmentSleepMs, fmt.Sprintf("%d:tcpFragment.maxSleepMs", seed))) + 1)
 		} else {
 			f.MaxSleepMs = proto.Int32(0)
+		}
+	}
+
+	if c.original.TcpFragment == nil || c.original.TcpFragment.Target == nil {
+		targetCount := len(appctlpb.TCPFragmentTarget_name)
+		f.Target = appctlpb.TCPFragmentTarget(rng.FixedInt(targetCount, fmt.Sprintf("%d:tcpFragment.target", seed))).Enum()
+	}
+
+	if c.original.TcpFragment == nil || c.original.TcpFragment.MinLen == nil {
+		if unlockAll {
+			upper := implicitMaxTCPFragLen
+			if c.original.TcpFragment != nil && c.original.TcpFragment.MaxLen != nil && c.original.TcpFragment.GetMaxLen() > 0 {
+				if int(c.original.TcpFragment.GetMaxLen()) < upper {
+					upper = int(c.original.TcpFragment.GetMaxLen())
+				}
+			}
+			f.MinLen = proto.Int32(int32(rng.FixedInt(upper+1, fmt.Sprintf("%d:tcpFragment.minLen", seed))))
+		} else {
+			f.MinLen = proto.Int32(0)
+		}
+	}
+
+	if c.original.TcpFragment == nil || c.original.TcpFragment.MaxLen == nil {
+		if unlockAll {
+			minLen := int(f.GetMinLen())
+			upper := implicitMaxTCPFragLen
+			if minLen*2 > upper {
+				upper = minLen * 2
+			}
+			if upper > maxTCPFragmentLen {
+				upper = maxTCPFragmentLen
+			}
+			f.MaxLen = proto.Int32(int32(minLen + rng.FixedInt(upper-minLen+1, fmt.Sprintf("%d:tcpFragment.maxLen", seed))))
+		} else {
+			f.MaxLen = proto.Int32(0)
+		}
+	}
+
+	if c.original.TcpFragment == nil || c.original.TcpFragment.MaxFragments == nil {
+		if unlockAll {
+			// Generate 0 or a value in [2, implicitMaxTCPFragments].
+			v := rng.FixedInt(implicitMaxTCPFragments, fmt.Sprintf("%d:tcpFragment.maxFragments", seed))
+			if v >= 1 {
+				v++
+			}
+			f.MaxFragments = proto.Int32(int32(v))
+		} else {
+			f.MaxFragments = proto.Int32(0)
 		}
 	}
 }
@@ -170,19 +223,19 @@ func (c *Config) generateNoncePattern(seed int, unlockAll bool) {
 
 	if c.original.Nonce == nil || c.original.Nonce.MinLen == nil {
 		if unlockAll {
-			// Generate a random number in [0, 12]
-			minRange := 13
+			// Generate a random number in [0, maxNoncePatternLen]
+			minRange := maxNoncePatternLen + 1
 			n.MinLen = proto.Int32(int32(rng.FixedInt(minRange, fmt.Sprintf("%d:nonce.minLen", seed))))
 		} else {
-			// Generate a random number in [6, 12]
-			minRange := 7
+			// Generate a random number in [6, maxNoncePatternLen]
+			minRange := maxNoncePatternLen + 1 - 6
 			n.MinLen = proto.Int32(int32(rng.FixedInt(minRange, fmt.Sprintf("%d:nonce.minLen", seed))) + 6)
 		}
 	}
 
 	if c.original.Nonce == nil || c.original.Nonce.MaxLen == nil {
 		minLen := int(n.GetMinLen())
-		n.MaxLen = proto.Int32(int32(minLen + rng.FixedInt(13-minLen, fmt.Sprintf("%d:nonce.maxLen", seed))))
+		n.MaxLen = proto.Int32(int32(minLen + rng.FixedInt(maxNoncePatternLen+1-minLen, fmt.Sprintf("%d:nonce.maxLen", seed))))
 	}
 }
 
@@ -246,8 +299,43 @@ func validateTCPFragment(fragment *appctlpb.TCPFragment) error {
 		if fragment.GetMaxSleepMs() < 0 {
 			return fmt.Errorf("TCPFragment maxSleepMs %d is negative", fragment.GetMaxSleepMs())
 		}
-		if fragment.GetMaxSleepMs() > 100 {
-			return fmt.Errorf("TCPFragment maxSleepMs %d exceeds maximum value 100", fragment.GetMaxSleepMs())
+		if fragment.GetMaxSleepMs() > maxTCPFragmentSleepMs {
+			return fmt.Errorf("TCPFragment maxSleepMs %d exceeds maximum value %d", fragment.GetMaxSleepMs(), maxTCPFragmentSleepMs)
+		}
+	}
+	if fragment.Target != nil {
+		if _, ok := appctlpb.TCPFragmentTarget_name[int32(fragment.GetTarget())]; !ok {
+			return fmt.Errorf("TCPFragment target %d is invalid", fragment.GetTarget())
+		}
+	}
+	if fragment.MinLen != nil {
+		if fragment.GetMinLen() < 0 {
+			return fmt.Errorf("TCPFragment minLen %d is negative", fragment.GetMinLen())
+		}
+		if fragment.GetMinLen() > maxTCPFragmentLen {
+			return fmt.Errorf("TCPFragment minLen %d exceeds maximum value %d", fragment.GetMinLen(), maxTCPFragmentLen)
+		}
+	}
+	if fragment.MaxLen != nil {
+		if fragment.GetMaxLen() < 0 {
+			return fmt.Errorf("TCPFragment maxLen %d is negative", fragment.GetMaxLen())
+		}
+		if fragment.GetMaxLen() > maxTCPFragmentLen {
+			return fmt.Errorf("TCPFragment maxLen %d exceeds maximum value %d", fragment.GetMaxLen(), maxTCPFragmentLen)
+		}
+	}
+	if fragment.GetMinLen() > 0 && fragment.GetMaxLen() > 0 && fragment.GetMinLen() > fragment.GetMaxLen() {
+		return fmt.Errorf("TCPFragment minLen %d is greater than maxLen %d", fragment.GetMinLen(), fragment.GetMaxLen())
+	}
+	if fragment.MaxFragments != nil {
+		if fragment.GetMaxFragments() < 0 {
+			return fmt.Errorf("TCPFragment maxFragments %d is negative", fragment.GetMaxFragments())
+		}
+		if fragment.GetMaxFragments() == 1 {
+			return fmt.Errorf("TCPFragment maxFragments %d must be 0 or at least 2", fragment.GetMaxFragments())
+		}
+		if fragment.GetMaxFragments() > maxTCPFragments {
+			return fmt.Errorf("TCPFragment maxFragments %d exceeds maximum value %d", fragment.GetMaxFragments(), maxTCPFragments)
 		}
 	}
 	return nil
@@ -261,16 +349,16 @@ func validateNoncePattern(nonce *appctlpb.NoncePattern) error {
 		if nonce.GetMinLen() < 0 {
 			return fmt.Errorf("NoncePattern minLen %d is negative", nonce.GetMinLen())
 		}
-		if nonce.GetMinLen() > 12 {
-			return fmt.Errorf("NoncePattern minLen %d exceeds maximum value 12", nonce.GetMinLen())
+		if nonce.GetMinLen() > maxNoncePatternLen {
+			return fmt.Errorf("NoncePattern minLen %d exceeds maximum value %d", nonce.GetMinLen(), maxNoncePatternLen)
 		}
 	}
 	if nonce.MaxLen != nil {
 		if nonce.GetMaxLen() < 0 {
 			return fmt.Errorf("NoncePattern maxLen %d is negative", nonce.GetMaxLen())
 		}
-		if nonce.GetMaxLen() > 12 {
-			return fmt.Errorf("NoncePattern maxLen %d exceeds maximum value 12", nonce.GetMaxLen())
+		if nonce.GetMaxLen() > maxNoncePatternLen {
+			return fmt.Errorf("NoncePattern maxLen %d exceeds maximum value %d", nonce.GetMaxLen(), maxNoncePatternLen)
 		}
 	}
 	if nonce.MinLen != nil && nonce.MaxLen != nil {
@@ -283,8 +371,8 @@ func validateNoncePattern(nonce *appctlpb.NoncePattern) error {
 		if err != nil {
 			return fmt.Errorf("NoncePattern customHexStrings[%d] %q is not a valid hex string: %w", i, hexStr, err)
 		}
-		if len(decoded) > 12 {
-			return fmt.Errorf("NoncePattern customHexStrings[%d] decoded length %d exceeds maximum 12 bytes", i, len(decoded))
+		if len(decoded) > maxNoncePatternLen {
+			return fmt.Errorf("NoncePattern customHexStrings[%d] decoded length %d exceeds maximum %d bytes", i, len(decoded), maxNoncePatternLen)
 		}
 	}
 	return nil

@@ -107,8 +107,12 @@ func TestClientProfileWithMultiURLs(t *testing.T) {
 			Seed:      proto.Int32(42),
 			UnlockAll: proto.Bool(true),
 			TcpFragment: &pb.TCPFragment{
-				Enable:     proto.Bool(true),
-				MaxSleepMs: proto.Int32(10),
+				Enable:       proto.Bool(true),
+				MaxSleepMs:   proto.Int32(10),
+				Target:       pb.TCPFragmentTarget_TCP_FRAGMENT_TARGET_FIRST_WRITE.Enum(),
+				MinLen:       proto.Int32(8),
+				MaxLen:       proto.Int32(16),
+				MaxFragments: proto.Int32(2),
 			},
 			Nonce: &pb.NoncePattern{
 				Type:                pb.NonceType_NONCE_TYPE_FIXED.Enum(),
@@ -148,8 +152,12 @@ func TestClientProfileWithMultiURLs(t *testing.T) {
 			Seed:      proto.Int32(42),
 			UnlockAll: proto.Bool(true),
 			TcpFragment: &pb.TCPFragment{
-				Enable:     proto.Bool(true),
-				MaxSleepMs: proto.Int32(10),
+				Enable:       proto.Bool(true),
+				MaxSleepMs:   proto.Int32(10),
+				Target:       pb.TCPFragmentTarget_TCP_FRAGMENT_TARGET_FIRST_WRITE.Enum(),
+				MinLen:       proto.Int32(8),
+				MaxLen:       proto.Int32(16),
+				MaxFragments: proto.Int32(2),
 			},
 			Nonce: &pb.NoncePattern{
 				Type:                pb.NonceType_NONCE_TYPE_FIXED.Enum(),
@@ -185,8 +193,12 @@ func TestClientProfileWithMultiURLs(t *testing.T) {
 			Seed:      proto.Int32(42),
 			UnlockAll: proto.Bool(true),
 			TcpFragment: &pb.TCPFragment{
-				Enable:     proto.Bool(true),
-				MaxSleepMs: proto.Int32(10),
+				Enable:       proto.Bool(true),
+				MaxSleepMs:   proto.Int32(10),
+				Target:       pb.TCPFragmentTarget_TCP_FRAGMENT_TARGET_FIRST_WRITE.Enum(),
+				MinLen:       proto.Int32(8),
+				MaxLen:       proto.Int32(16),
+				MaxFragments: proto.Int32(2),
 			},
 			Nonce: &pb.NoncePattern{
 				Type:                pb.NonceType_NONCE_TYPE_FIXED.Enum(),

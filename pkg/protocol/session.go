@@ -316,9 +316,6 @@ func (s *Session) Read(b []byte) (n int, err error) {
 			if !ok {
 				continue
 			}
-			if s.isClient && seg.metadata.Protocol() == openSessionResponse && s.isState(sessionAttached) {
-				s.forwardStateTo(sessionEstablished)
-			}
 			copied := copy(b[n:], seg.payload)
 			n += copied
 			if copied < len(seg.payload) {
@@ -594,16 +591,12 @@ func (s *Session) forwardStateTo(next sessionState) {
 	}
 }
 
+func (s *Session) isClientOpening() bool {
+	return s.isClient && s.isState(sessionAttached)
+}
+
 func (s *Session) isClientPacketSessionOpening() bool {
-	return s.isClient && s.transportProtocol == common.PacketTransport && s.isState(sessionAttached)
-}
-
-func (s *Session) isClientPacketSessionOpenResponse(seg *segment) bool {
-	return s.isClientPacketSessionOpening() && seg.Protocol() == openSessionResponse
-}
-
-func (s *Session) isClientPacketSessionOpenedByData(seg *segment) bool {
-	return s.isClientPacketSessionOpening() && isDataProtocol(seg.Protocol())
+	return s.isClientOpening() && s.transportProtocol == common.PacketTransport
 }
 
 // ---------- INPUT ----------
@@ -705,13 +698,17 @@ func (s *Session) input(seg *segment) error {
 		if err := s.inputData(seg); err != nil {
 			return err
 		}
-		// In UDP transport, to relax packet sequence requirement, client considers session as established when
+		// Client considers the session established when:
 		// 1. the server sends an explicit openSessionResponse, or
-		// 2. the server sends a data segment which implies the session is established at the server side
-		if s.isClientPacketSessionOpenResponse(seg) || s.isClientPacketSessionOpenedByData(seg) {
-			s.noteCloseProgress()
+		// 2. the server sends a data segment, which implies the session is established on the server side.
+		if s.isClientOpening() && (protocol == openSessionResponse || isDataProtocol(protocol)) {
+			if s.transportProtocol == common.PacketTransport {
+				s.noteCloseProgress()
+			}
 			s.forwardStateTo(sessionEstablished)
-			s.wakePacketOutput()
+			if s.transportProtocol == common.PacketTransport {
+				s.wakePacketOutput()
+			}
 		}
 		return nil
 	} else if isAckProtocol(protocol) {

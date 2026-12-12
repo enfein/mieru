@@ -40,7 +40,9 @@ import (
 )
 
 const (
-	streamOverhead = MetadataLength + cipher.DefaultOverhead*2
+	streamOverhead         = MetadataLength + cipher.DefaultOverhead*2
+	defaultMaxTCPFragments = 16
+	maxTCPFragmentSleepMs  = 100
 )
 
 var streamReplayCache = replay.NewCache(4*1024*1024, cipher.KeyRefreshInterval*3)
@@ -766,7 +768,7 @@ func (t *StreamUnderlay) writeOneSegment(seg *segment) error {
 			offset += encryptedPayloadLen
 		}
 		copy(dataToSend[offset:], padding)
-		if err := t.writeWithPossibleFragment(dataToSend); err != nil {
+		if err := t.writeWithPossibleFragment(dataToSend, ss.Protocol(), firstWrite); err != nil {
 			return err
 		}
 		t.outBytes.Add(int64(len(dataToSend)))
@@ -832,8 +834,8 @@ func (t *StreamUnderlay) writeOneSegment(seg *segment) error {
 			offset += wirePayloadLen
 		}
 		copy(dataToSend[offset:], padding2)
-		if _, err := t.conn.Write(dataToSend); err != nil {
-			return fmt.Errorf("Write() failed: %w", err)
+		if err := t.writeWithPossibleFragment(dataToSend, das.Protocol(), firstWrite); err != nil {
+			return err
 		}
 		t.outBytes.Add(int64(len(dataToSend)))
 		if t.isClient {
@@ -900,34 +902,99 @@ func (t *StreamUnderlay) maybeInitSendBlockCipher() error {
 	return nil
 }
 
-// writeWithPossibleFragment writes data to the stream network connection
+// writeWithPossibleFragment writes segment bytes to the stream network connection
 // with or without fragmentation depending on the traffic pattern.
-func (t *StreamUnderlay) writeWithPossibleFragment(dataToSend []byte) error {
-	if t.trafficPattern == nil || t.trafficPattern.GetTcpFragment() == nil || !t.trafficPattern.GetTcpFragment().GetEnable() {
+// The caller must hold sendMutex.
+func (t *StreamUnderlay) writeWithPossibleFragment(dataToSend []byte, proto protocolType, firstWrite bool) error {
+	if !t.shouldFragmentWrite(proto, firstWrite) {
 		if _, err := t.conn.Write(dataToSend); err != nil {
 			return fmt.Errorf("Write() failed: %w", err)
 		}
 		return nil
 	}
 
+	return t.writeFragmented(dataToSend)
+}
+
+func (t *StreamUnderlay) shouldFragmentWrite(proto protocolType, firstWrite bool) bool {
+	if t.trafficPattern == nil || t.trafficPattern.GetTcpFragment() == nil || !t.trafficPattern.GetTcpFragment().GetEnable() {
+		return false
+	}
+	switch t.trafficPattern.GetTcpFragment().GetTarget() {
+	case appctlpb.TCPFragmentTarget_TCP_FRAGMENT_TARGET_SESSION:
+		return isSessionProtocol(proto)
+	case appctlpb.TCPFragmentTarget_TCP_FRAGMENT_TARGET_FIRST_WRITE:
+		return firstWrite
+	default:
+		return isSessionProtocol(proto)
+	}
+}
+
+func (t *StreamUnderlay) writeFragmented(dataToSend []byte) error {
+	totalLen := len(dataToSend)
+	if totalLen <= 1 {
+		if _, err := t.conn.Write(dataToSend); err != nil {
+			return fmt.Errorf("Write() failed: %w", err)
+		}
+		return nil
+	}
+
+	cfg := t.trafficPattern.GetTcpFragment()
+	maxFragments := int(cfg.GetMaxFragments())
+	if maxFragments == 1 {
+		if _, err := t.conn.Write(dataToSend); err != nil {
+			return fmt.Errorf("Write() failed: %w", err)
+		}
+		return nil
+	}
+	if maxFragments <= 0 || maxFragments > defaultMaxTCPFragments {
+		maxFragments = defaultMaxTCPFragments
+	}
+
+	minLenToSend, maxLenToSend := tcpFragmentBounds(totalLen, int(cfg.GetMinLen()), int(cfg.GetMaxLen()))
+	maxSleepMs := mathext.Min(int(cfg.GetMaxSleepMs()), maxTCPFragmentSleepMs)
+
 	remaining := dataToSend
-	for len(remaining) > 0 {
-		minLenToSend := int(math.Sqrt(float64(len(dataToSend)))) + 1
-		maxLenToSend := mathext.Max(minLenToSend, len(dataToSend)/2)
-		lenToSend := mrand.Intn(maxLenToSend-minLenToSend+1) + minLenToSend
-		if lenToSend > len(remaining) {
+	for fragIdx := 0; len(remaining) > 0; fragIdx++ {
+		var lenToSend int
+		if fragIdx+1 >= maxFragments {
 			lenToSend = len(remaining)
+		} else {
+			lenToSend = mrand.Intn(maxLenToSend-minLenToSend+1) + minLenToSend
+			if lenToSend > len(remaining) {
+				lenToSend = len(remaining)
+			}
 		}
 		if _, err := t.conn.Write(remaining[:lenToSend]); err != nil {
 			return fmt.Errorf("Write() failed: %w", err)
 		}
-		if t.trafficPattern.GetTcpFragment().GetMaxSleepMs() > 0 {
-			sleepMs := mrand.Intn(int(t.trafficPattern.GetTcpFragment().GetMaxSleepMs()) + 1)
+		remaining = remaining[lenToSend:]
+		if len(remaining) > 0 && maxSleepMs > 0 {
+			sleepMs := mrand.Intn(maxSleepMs) + 1
 			time.Sleep(time.Duration(sleepMs) * time.Millisecond)
 		}
-		remaining = remaining[lenToSend:]
 	}
 	return nil
+}
+
+// tcpFragmentBounds computes per-fragment [minLen, maxLen] byte bounds for a segment of totalLen bytes.
+func tcpFragmentBounds(totalLen, cfgMin, cfgMax int) (minLen, maxLen int) {
+	autoMin := int(math.Sqrt(float64(totalLen))) + 1
+	switch {
+	case cfgMin <= 0 && cfgMax <= 0:
+		minLen = autoMin
+		maxLen = mathext.Max(minLen, totalLen/2)
+	case cfgMin <= 0 && cfgMax > 0:
+		minLen = mathext.Min(autoMin, mathext.Max(1, cfgMax/2))
+		maxLen = cfgMax
+	case cfgMin > 0 && cfgMax <= 0:
+		minLen = cfgMin
+		maxLen = mathext.Max(minLen, totalLen/2)
+	default:
+		minLen = cfgMin
+		maxLen = mathext.Max(minLen, cfgMax)
+	}
+	return minLen, maxLen
 }
 
 // drainAfterError continues to read some data from the stream network connection

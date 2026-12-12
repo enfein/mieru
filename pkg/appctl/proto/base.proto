@@ -161,9 +161,35 @@ message TCPFragment {
     optional bool enable = 1;
 
     // Max sleep time in milliseconds between sending two fragments.
-    // This value can't exceed 100.
+    // This value can't exceed 100. When > 0, actual sleep is in [1, maxSleepMs].
     // If not set, a reasonable default value is used.
     optional int32 maxSleepMs = 2;
+
+    // Which outbound segments on a TCP connection are fragmented.
+    optional TCPFragmentTarget target = 3;
+
+    // Minimum fragment size in bytes for each non-final fragment.
+    // Valid range is [0, 1024]. 0 uses automatic sizing.
+    optional int32 minLen = 4;
+
+    // Maximum fragment size in bytes for each non-final fragment.
+    // Valid range is [0, 1024]. 0 uses automatic sizing.
+    optional int32 maxLen = 5;
+
+    // Maximum number of fragments per fragmented segment.
+    // 0 uses the default maximum fragment count.
+    // Otherwise, valid range is [2, 16]: at most (maxFragments - 1) leading
+    // fragments use [minLen, maxLen], and the final fragment sends the remainder.
+    optional int32 maxFragments = 6;
+}
+
+enum TCPFragmentTarget {
+
+    // Fragment all session-control segments.
+    TCP_FRAGMENT_TARGET_SESSION = 0;
+
+    // Fragment only the first outbound segment on each TCP connection.
+    TCP_FRAGMENT_TARGET_FIRST_WRITE = 1;
 }
 
 message NoncePattern {

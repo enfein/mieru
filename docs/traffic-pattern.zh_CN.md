@@ -48,7 +48,11 @@ mita apply config <FILE>
                 "unlockAll": false,
                 "tcpFragment": {
                     "enable": true,
-                    "maxSleepMs": 10
+                    "maxSleepMs": 10,
+                    "target": "TCP_FRAGMENT_TARGET_FIRST_WRITE",
+                    "minLen": 8,
+                    "maxLen": 16,
+                    "maxFragments": 2
                 },
                 "nonce": {
                     "type": "NONCE_TYPE_PRINTABLE",
@@ -124,19 +128,29 @@ mita apply config <FILE>
 
 ## TCP 分片
 
-TCP 分片功能将某些 TCP 数据包拆分为更小的分片，使流量更难被分析。`tcpFragment` 对象支持以下字段：
+TCP 分片功能将指定的出站 TCP 数据段拆分为更小的分片，使流量更难被分析。`tcpFragment` 对象支持以下字段：
 
 1. 【可选】`enable` - 布尔值，启用或禁用 TCP 分片。默认为 `false`。
-2. 【可选】`maxSleepMs` - 整数，指定发送两个分片之间的最大休眠时间（毫秒）。值必须在 0 到 100 之间。较高的值会增加分片之间的延迟，可能更有效地规避分析，但会降低性能。
+2. 【可选】`maxSleepMs` - 整数，指定发送两个相邻分片之间的最大休眠时间（毫秒）。值必须在 0 到 100 之间。大于 `0` 时，分片之间的实际延迟在 `[1, maxSleepMs]` 范围内随机选择；设为 `0` 表示不休眠。较高的值会增加分片之间的延迟，可能更有效地规避分析，但会降低性能。
+3. 【可选】`target` - 选择对 TCP 连接上的哪些出站数据段进行分片：
+   - `TCP_FRAGMENT_TARGET_SESSION` - 对所有会话控制数据段进行分片。
+   - `TCP_FRAGMENT_TARGET_FIRST_WRITE` - 仅对每个 TCP 连接的第一个出站数据段进行分片。
+4. 【可选】`minLen` - 整数，指定每个非末尾分片的最小字节数。值必须在 0 到 1024 之间。设为 `0` 时使用自动大小。
+5. 【可选】`maxLen` - 整数，指定每个非末尾分片的最大字节数。值必须在 0 到 1024 之间。当 `minLen` 和 `maxLen` 均大于 `0` 时，`minLen` 不能大于 `maxLen`。设为 `0` 时使用自动大小。
+6. 【可选】`maxFragments` - 整数，指定单个数据段最多拆分为多少个分片。有效值为 `0`（使用默认上限 16 个分片）或 2 到 16 之间的整数。设置后（例如设为 `2`），最多前 `maxFragments - 1` 个分片按 `[minLen, maxLen]` 确定大小，最后一个分片一次性发送该数据段的全部剩余字节。
 
-启用 TCP 分片可能会增加网络延迟。
+启用 TCP 分片可能会增加网络延迟。若想限制首个 TCP 数据包的大小，同时避免将带有填充或捎带载荷的较大握手数据段拆成大量微小分片，可组合使用 `target: "TCP_FRAGMENT_TARGET_FIRST_WRITE"`、较小的 `minLen` / `maxLen` 范围（例如设为 `8` 到 `16` 字节）以及 `maxFragments: 2`。
 
 示例：
 
 ```js
 "tcpFragment": {
     "enable": true,
-    "maxSleepMs": 10
+    "maxSleepMs": 10,
+    "target": "TCP_FRAGMENT_TARGET_FIRST_WRITE",
+    "minLen": 8,
+    "maxLen": 16,
+    "maxFragments": 2
 }
 ```
 
