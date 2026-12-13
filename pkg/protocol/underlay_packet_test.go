@@ -50,7 +50,7 @@ func TestPacketServerDropsInvalidControl(t *testing.T) {
 		baseUnderlay:       *newBaseUnderlay(false, 1400, nil),
 		conn:               serverConn,
 		sessionCleanTicker: time.NewTicker(sessionCleanInterval),
-		serverUsers:        testServerUserRegistry(userMap(makeTestUser(userName, password)), false),
+		serverUsers:        testServerUserRegistry(userMap(makeTestUser(userName, password))),
 	}
 	sender := &PacketUnderlay{
 		baseUnderlay: *newBaseUnderlay(true, 1400, nil),

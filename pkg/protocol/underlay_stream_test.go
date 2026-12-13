@@ -548,7 +548,6 @@ func TestStreamUnderlayFragmentTargetsAndRoundTrip(t *testing.T) {
 				conn:         right,
 				serverUsers: testServerUserRegistry(
 					userMap(makeTestUser("user", password)),
-					false,
 				),
 			}
 

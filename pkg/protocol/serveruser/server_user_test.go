@@ -103,7 +103,6 @@ func TestDiscoveryRetriesWhenGenerationChanges(t *testing.T) {
 	var reload sync.Once
 	result, err := discoverUser(
 		&registry.users,
-		&registry.hintMandatory,
 		encrypted,
 		Source{},
 		true,
@@ -138,7 +137,6 @@ func TestDiscoverySurvivesRepeatedReloads(t *testing.T) {
 	nextReload := 0
 	result, err := discoverUser(
 		&registry.users,
-		&registry.hintMandatory,
 		finalEncrypted,
 		Source{},
 		true,

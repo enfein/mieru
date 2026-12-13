@@ -285,17 +285,6 @@ func (m *Mux) SetServerUsers(users map[string]*appctlpb.User) *Mux {
 	return m
 }
 
-// SetServerUserHintIsMandatory atomically sets whether the user hint is
-// mandatory.
-func (m *Mux) SetServerUserHintIsMandatory(userHintIsMandatory bool) *Mux {
-	if m.isClient {
-		panic("Can't set server user hint is mandatory in client mux")
-	}
-	m.serverUsers.SetHintMandatory(userHintIsMandatory)
-	log.Infof("Mux user hint is mandatory is set to %v", userHintIsMandatory)
-	return m
-}
-
 // SetServerTCPIdleTimeout sets how long a server TCP underlay can be idle in
 // both directions before it is closed. Zero disables the timeout. Changes apply
 // to existing and new underlays at the next maintenance cycle.

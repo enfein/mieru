@@ -96,7 +96,6 @@ func newServerProxy(config *pb.ServerConfig) (*serverProxy, error) {
 	mux := protocol.NewMux(false).
 		SetTrafficPattern(trafficPattern).
 		SetServerUsers(appctlcommon.UserListToMap(config.GetUsers())).
-		SetServerUserHintIsMandatory(config.GetAdvancedSettings().GetUserHintIsMandatory()).
 		SetServerTCPIdleTimeout(tcpIdleTimeout)
 	mtu := common.DefaultMTU
 	if config.GetMtu() != 0 {
@@ -323,9 +322,6 @@ func (s *serverManagementService) Reload(ctx context.Context, req *emptypb.Empty
 
 		// Adjust users.
 		mux.SetServerUsers(appctlcommon.UserListToMap(config.GetUsers()))
-
-		// Adjust advanced settings: user hint is mandatory.
-		mux.SetServerUserHintIsMandatory(config.GetAdvancedSettings().GetUserHintIsMandatory())
 
 		// Adjust advanced settings: TCP idle timeout.
 		tcpIdleTimeout, err := appctlcommon.ParseServerTCPIdleTimeout(config.GetAdvancedSettings().GetTcpIdleTimeout())

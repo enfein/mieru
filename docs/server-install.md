@@ -344,20 +344,6 @@ We can use the `users` -> `quotas` property to limit the amount of traffic a use
 }
 ```
 
-### User Hint
-
-Starting from v3.31.0 release, mieru client send user hint to accelerate the decryption of network packets in mita server. This is especially helpful when the number of proxy users is large.
-
-Because mita server will have higher CPU consumption when the user hint is not available, you can apply the following configuration to block old mieru clients.
-
-```
-{
-    "advancedSettings": {
-        "userHintIsMandatory": true
-    }
-}
-```
-
 ## [Optional] Install NTP network time synchronization service
 
 The client and proxy server software calculate the key based on the user name, password and system time. The server can decrypt and respond to the client's request only if the client and server have the same key. This requires that the system time of the client and the server must be in sync.

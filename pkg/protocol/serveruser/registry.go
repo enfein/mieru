@@ -80,13 +80,12 @@ type state struct {
 // Registry owns the current server users and their source decryption cache.
 // Its zero value is ready to use.
 type Registry struct {
-	users         atomic.Pointer[state]
-	hintMandatory atomic.Bool
-	stats         sourceUserCacheStats
+	users atomic.Pointer[state]
+	stats sourceUserCacheStats
 }
 
 // Source identifies an optional source-user cache lookup.
-// A zero value disables the cache without changing authentication fallback.
+// A zero value disables the cache without changing registry discovery.
 type Source struct {
 	key   [16]byte
 	valid bool
@@ -98,8 +97,6 @@ const (
 	matchUnknown matchOrigin = iota
 	matchCachedHint
 	matchRegistryHint
-	matchCachedFallback
-	matchRegistryFallback
 )
 
 // discoveryResult contains only the matched identity and immutable
@@ -223,11 +220,6 @@ func (r *Registry) SetUsers(users map[string]*appctlpb.User) {
 	}
 }
 
-// SetHintMandatory sets whether discovery requires a matching user hint.
-func (r *Registry) SetHintMandatory(mandatory bool) {
-	r.hintMandatory.Store(mandatory)
-}
-
 // HasUsers reports whether the current generation contains a usable user.
 func (r *Registry) HasUsers() bool {
 	state := r.users.Load()
@@ -238,7 +230,7 @@ func (r *Registry) HasUsers() bool {
 // requireCurrent is true, discovery retries if users are reloaded before the
 // result is returned.
 func (r *Registry) Discover(encryptedMetadata []byte, source Source, requireCurrent bool) (cipher.BlockCipher, []byte, Authentication, error) {
-	result, err := discoverUser(&r.users, &r.hintMandatory, encryptedMetadata, source, requireCurrent, nil)
+	result, err := discoverUser(&r.users, encryptedMetadata, source, requireCurrent, nil)
 	if err != nil {
 		return nil, nil, Authentication{}, err
 	}
@@ -382,7 +374,6 @@ func BuildPolicies(users map[string]*appctlpb.User) map[string]Policy {
 // before the result can be installed.
 func discoverUser(
 	publisher *atomic.Pointer[state],
-	hintMandatory *atomic.Bool,
 	encryptedMetadata []byte,
 	source Source,
 	requireCurrent bool,
@@ -400,12 +391,8 @@ func discoverUser(
 		if state == nil || len(state.users) == 0 {
 			return discoveryResult{}, fmt.Errorf("no server user found")
 		}
-		mandatory := false
-		if hintMandatory != nil {
-			mandatory = hintMandatory.Load()
-		}
 
-		result := tryState(state, encryptedMetadata, source, mandatory)
+		result := tryState(state, encryptedMetadata, source)
 		if afterAttempt != nil {
 			afterAttempt(state)
 		}
@@ -415,7 +402,7 @@ func discoverUser(
 		if result.block == nil {
 			return discoveryResult{}, fmt.Errorf("cipher.TryDecrypt() failed for all users")
 		}
-		if state.cache != nil && state.cache.stats != nil && (result.origin == matchCachedHint || result.origin == matchCachedFallback) {
+		if state.cache != nil && state.cache.stats != nil && result.origin == matchCachedHint {
 			state.cache.stats.authenticationHits.Add(1)
 		}
 		result.generation = state
@@ -424,10 +411,9 @@ func discoverUser(
 }
 
 // tryState applies the identity-preserving candidate order:
-// cached hint matches, remaining registry hint matches, cached optional
-// fallback, then remaining registry optional fallback. Each user is tried at
-// most once even when it appears in more than one phase.
-func tryState(state *state, encryptedMeta []byte, source Source, hintMandatory bool) discoveryResult {
+// cached hint matches, then remaining registry hint matches. Each user is
+// tried at most once even when it appears in both phases.
+func tryState(state *state, encryptedMeta []byte, source Source) discoveryResult {
 	nonce := encryptedMeta[:cipher.DefaultNonceSize]
 	var trialPlaintext [metadataLength]byte
 	var cachedIDs [sourceUserCacheUsers]uint32
@@ -449,15 +435,14 @@ func tryState(state *state, encryptedMeta []byte, source Source, hintMandatory b
 		}
 		attemptedCachedCount = markUserIDAttempted(&attemptedCachedIDs, attemptedCachedCount, user.id)
 		attempts++
-		if result := tryUser(user, encryptedMeta, trialPlaintext[:0], true, matchCachedHint); result.block != nil {
+		if result := tryUser(user, encryptedMeta, trialPlaintext[:0], matchCachedHint); result.block != nil {
 			result.attempts = attempts
 			return result
 		}
 	}
 
-	// All registry hint matches retain precedence over cached users whose
-	// names do not match the hint, including when credentials are shared.
-	// Reaching this point enters a complete-registry phase.
+	// No cached user matched the hint and authenticated. Scan the remaining
+	// registry users whose names match the hint.
 	if state.cache != nil && state.cache.stats != nil {
 		state.cache.stats.fullFallbacks.Add(1)
 	}
@@ -467,49 +452,12 @@ func tryState(state *state, encryptedMeta []byte, source Source, hintMandatory b
 			continue
 		}
 		attempts++
-		if result := tryUser(user, encryptedMeta, trialPlaintext[:0], true, matchRegistryHint); result.block != nil {
+		if result := tryUser(user, encryptedMeta, trialPlaintext[:0], matchRegistryHint); result.block != nil {
 			result.attempts = attempts
 			return result
 		}
 	}
 
-	if hintMandatory {
-		return discoveryResult{attempts: attempts}
-	}
-
-	for i := 0; i < cachedCount; i++ {
-		user := userByID(state, cachedIDs[i])
-		if user == nil || userIDWasAttempted(&attemptedCachedIDs, attemptedCachedCount, user.id) {
-			continue
-		}
-		// Hint matches were already tried in one of the two preceding phases.
-		if cipher.CheckUserFromHint([]byte(user.name), nonce) {
-			continue
-		}
-		attemptedCachedCount = markUserIDAttempted(&attemptedCachedIDs, attemptedCachedCount, user.id)
-		attempts++
-		if result := tryUser(user, encryptedMeta, trialPlaintext[:0], false, matchCachedFallback); result.block != nil {
-			result.attempts = attempts
-			return result
-		}
-	}
-
-	for i := range state.users {
-		user := &state.users[i]
-		if userIDWasAttempted(&attemptedCachedIDs, attemptedCachedCount, user.id) {
-			continue
-		}
-		// Every hint match was tried during the registry hint phase. Skipping
-		// them here avoids a second cipher trial without an unbounded ID set.
-		if cipher.CheckUserFromHint([]byte(user.name), nonce) {
-			continue
-		}
-		attempts++
-		if result := tryUser(user, encryptedMeta, trialPlaintext[:0], false, matchRegistryFallback); result.block != nil {
-			result.attempts = attempts
-			return result
-		}
-	}
 	return discoveryResult{attempts: attempts}
 }
 
@@ -541,15 +489,11 @@ func userByID(state *state, userID uint32) *user {
 	return user
 }
 
-func tryUser(user *user, encryptedMeta, dst []byte, hintMatch bool, origin matchOrigin) discoveryResult {
-	if hintMatch {
-		cipher.ServerHintMatchDecrypt.Add(1)
-	}
+func tryUser(user *user, encryptedMeta, dst []byte, origin matchOrigin) discoveryResult {
+	cipher.ServerHintMatchDecrypt.Add(1)
 	block, plaintext, err := user.decryptor.TryDecrypt(encryptedMeta, dst)
 	if err != nil {
-		if hintMatch {
-			cipher.ServerFailedHintMatchDecrypt.Add(1)
-		}
+		cipher.ServerFailedHintMatchDecrypt.Add(1)
 		return discoveryResult{}
 	}
 	return discoveryResult{

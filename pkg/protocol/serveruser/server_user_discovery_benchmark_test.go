@@ -26,7 +26,6 @@ import (
 type userDiscoveryBench struct {
 	users               []*appctlpb.User
 	validHintCiphertext []byte
-	fullScanCiphertext  []byte
 }
 
 func newUserDiscoveryBench(b *testing.B, userCount int) *userDiscoveryBench {
@@ -49,9 +48,6 @@ func newUserDiscoveryBench(b *testing.B, userCount int) *userDiscoveryBench {
 	targetName := fixture.users[target].GetName()
 	fixture.validHintCiphertext = encryptDiscoveryMetadata(
 		b, credentials[target], targetName, usersByName, true, plaintext,
-	)
-	fixture.fullScanCiphertext = encryptDiscoveryMetadata(
-		b, credentials[target], "", usersByName, false, plaintext,
 	)
 	return fixture
 }
@@ -78,14 +74,14 @@ func BenchmarkDiscovery(b *testing.B) {
 					warmState.cache.recordAuthenticated(source.key, userID)
 				}
 				warmState.cache.recordAuthenticated(source.key, warmTargetID)
-				if result := tryState(warmState, warmFixture.validHintCiphertext, source, false); result.block == nil {
+				if result := tryState(warmState, warmFixture.validHintCiphertext, source); result.block == nil {
 					b.Fatal("failed to warm server user discovery")
 				}
 
 				b.ReportAllocs()
 				b.ResetTimer()
 				for i := 0; i < b.N; i++ {
-					result := tryState(warmState, warmFixture.validHintCiphertext, source, false)
+					result := tryState(warmState, warmFixture.validHintCiphertext, source)
 					if result.block == nil || result.origin != matchCachedHint || result.userID != warmTargetID {
 						b.Fatalf("warm discovery = (block nil=%t, origin=%d, userID=%d), want cached hint for %d", result.block == nil, result.origin, result.userID, warmTargetID)
 					}
@@ -99,30 +95,21 @@ func BenchmarkDiscovery(b *testing.B) {
 			b.Run(fmt.Sprintf("Users_%d", userCount), func(b *testing.B) {
 				fixture := newUserDiscoveryBench(b, userCount)
 				state := fixture.state()
-				benchmarks := []struct {
-					name          string
-					encryptedMeta []byte
-				}{
-					{name: "ValidHint", encryptedMeta: fixture.validHintCiphertext},
-					{name: "FullScan", encryptedMeta: fixture.fullScanCiphertext},
-				}
-				for _, benchmark := range benchmarks {
-					b.Run(benchmark.name, func(b *testing.B) {
-						// Populate the prepared decryptors while leaving source lookup disabled.
-						if result := tryState(state, benchmark.encryptedMeta, Source{}, false); result.block == nil {
-							b.Fatal("failed to warm cipher trial material")
-						}
+				b.Run("ValidHint", func(b *testing.B) {
+					// Populate the prepared decryptors while leaving source lookup disabled.
+					if result := tryState(state, fixture.validHintCiphertext, Source{}); result.block == nil {
+						b.Fatal("failed to warm cipher trial material")
+					}
 
-						b.ReportAllocs()
-						b.ResetTimer()
-						for i := 0; i < b.N; i++ {
-							result := tryState(state, benchmark.encryptedMeta, Source{}, false)
-							if result.block == nil || result.userID != uint32(len(state.users)) {
-								b.Fatalf("registry scan = (block nil=%t, userID=%d), want user %d", result.block == nil, result.userID, len(state.users))
-							}
+					b.ReportAllocs()
+					b.ResetTimer()
+					for i := 0; i < b.N; i++ {
+						result := tryState(state, fixture.validHintCiphertext, Source{})
+						if result.block == nil || result.userID != uint32(len(state.users)) {
+							b.Fatalf("registry scan = (block nil=%t, userID=%d), want user %d", result.block == nil, result.userID, len(state.users))
 						}
-					})
-				}
+					}
+				})
 			})
 		}
 	})
@@ -131,7 +118,7 @@ func BenchmarkDiscovery(b *testing.B) {
 		b.Run("Candidates_1", func(b *testing.B) {
 			source := Source{key: sourceUserCacheTestKey(500), valid: true}
 			warmState.cache.recordAuthenticated(source.key, warmTargetID)
-			if result := tryState(warmState, warmFixture.validHintCiphertext, source, false); result.block == nil {
+			if result := tryState(warmState, warmFixture.validHintCiphertext, source); result.block == nil {
 				b.Fatal("failed to warm server user discovery")
 			}
 
@@ -139,7 +126,7 @@ func BenchmarkDiscovery(b *testing.B) {
 			b.ResetTimer()
 			b.RunParallel(func(pb *testing.PB) {
 				for pb.Next() {
-					result := tryState(warmState, warmFixture.validHintCiphertext, source, false)
+					result := tryState(warmState, warmFixture.validHintCiphertext, source)
 					if result.block == nil || result.origin != matchCachedHint || result.userID != warmTargetID {
 						b.Errorf("parallel warm discovery = (block nil=%t, origin=%d, userID=%d), want cached hint for %d", result.block == nil, result.origin, result.userID, warmTargetID)
 					}

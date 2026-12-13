@@ -477,7 +477,7 @@ PROTOC_ARCH =
 ifeq ($(shell uname -m), x86_64)
 PROTOC_ARCH = amd64
 endif
-ifeq ($(shell uname -m), arm64)
+ifeq ($(shell uname -m), aarch64)
 PROTOC_ARCH = arm64
 endif
 .PHONY: protobuf

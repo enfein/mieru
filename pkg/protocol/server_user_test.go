@@ -29,7 +29,7 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-func TestSetServerUsersAndMandatoryHintAtomicUpdates(t *testing.T) {
+func TestSetServerUsersAtomicUpdates(t *testing.T) {
 	mux := NewMux(false)
 	t.Cleanup(func() { _ = mux.Close() })
 	mux.SetServerUsers(rawUserMap("user-00", "password-00"))
@@ -55,7 +55,6 @@ func TestSetServerUsersAndMandatoryHintAtomicUpdates(t *testing.T) {
 	for i := 1; i <= 32; i++ {
 		name := fmt.Sprintf("user-%02d", i)
 		mux.SetServerUsers(rawUserMap(name, fmt.Sprintf("password-%02d", i)))
-		mux.SetServerUserHintIsMandatory(i%2 == 0)
 	}
 	stop.Store(true)
 	readers.Wait()

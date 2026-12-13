@@ -40,10 +40,9 @@ func userMap(users ...*appctlpb.User) map[string]*appctlpb.User {
 	return result
 }
 
-func testServerUserRegistry(users map[string]*appctlpb.User, hintMandatory bool) *serveruser.Registry {
+func testServerUserRegistry(users map[string]*appctlpb.User) *serveruser.Registry {
 	registry := &serveruser.Registry{}
 	registry.SetUsers(users)
-	registry.SetHintMandatory(hintMandatory)
 	return registry
 }
 

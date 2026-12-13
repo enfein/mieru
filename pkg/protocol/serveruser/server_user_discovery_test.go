@@ -30,16 +30,15 @@ import (
 
 type discoveryTransport struct {
 	name     string
-	discover func(map[string]*appctlpb.User, bool, []byte) ([]byte, string, error)
+	discover func(map[string]*appctlpb.User, []byte) ([]byte, string, error)
 }
 
 var discoveryTransports = []discoveryTransport{
 	{
 		name: "CurrentGeneration",
-		discover: func(users map[string]*appctlpb.User, hintMandatory bool, encryptedMeta []byte) ([]byte, string, error) {
+		discover: func(users map[string]*appctlpb.User, encryptedMeta []byte) ([]byte, string, error) {
 			registry := &Registry{}
 			registry.SetUsers(users)
-			registry.SetHintMandatory(hintMandatory)
 			block, decryptedMeta, _, err := registry.Discover(encryptedMeta, Source{}, true)
 			if err != nil {
 				return nil, "", err
@@ -49,10 +48,9 @@ var discoveryTransports = []discoveryTransport{
 	},
 	{
 		name: "SnapshotGeneration",
-		discover: func(users map[string]*appctlpb.User, hintMandatory bool, encryptedMeta []byte) ([]byte, string, error) {
+		discover: func(users map[string]*appctlpb.User, encryptedMeta []byte) ([]byte, string, error) {
 			registry := &Registry{}
 			registry.SetUsers(users)
-			registry.SetHintMandatory(hintMandatory)
 			block, decryptedMeta, _, err := registry.Discover(encryptedMeta, Source{}, false)
 			if err != nil {
 				return nil, "", err
@@ -62,12 +60,10 @@ var discoveryTransports = []discoveryTransport{
 	},
 }
 
-func testPublisher(users map[string]*appctlpb.User, hintMandatory bool) (*atomic.Pointer[state], *atomic.Bool) {
+func testPublisher(users map[string]*appctlpb.User) *atomic.Pointer[state] {
 	publisher := &atomic.Pointer[state]{}
 	publisher.Store(buildState(users, &sourceUserCacheStats{}))
-	mandatory := &atomic.Bool{}
-	mandatory.Store(hintMandatory)
-	return publisher, mandatory
+	return publisher
 }
 
 // TestUserDiscoveryRequiresAuthentication records the authentication invariant:
@@ -82,24 +78,20 @@ func TestUserDiscoveryRequiresAuthentication(t *testing.T) {
 	encryptedMetadataWithHint := encryptDiscoveryMetadata(t, unknownCredential, userName, users, true, plaintext)
 
 	for _, transport := range discoveryTransports {
-		for _, hintMandatory := range []bool{false, true} {
-			t.Run(fmt.Sprintf("%s/MandatoryHint_%t", transport.name, hintMandatory), func(t *testing.T) {
-				decryptedMetadata, matchedUser, err := transport.discover(users, hintMandatory, encryptedMetadataWithHint)
-				if err == nil {
-					t.Fatalf("discovery succeeded as user %q without authenticated decryption", matchedUser)
-				}
-				if decryptedMetadata != nil || matchedUser != "" {
-					t.Fatalf("discovery returned unexpected result (metadata=%x, user=%q)", decryptedMetadata, matchedUser)
-				}
-			})
-		}
+		t.Run(transport.name, func(t *testing.T) {
+			decryptedMetadata, matchedUser, err := transport.discover(users, encryptedMetadataWithHint)
+			if err == nil {
+				t.Fatalf("discovery succeeded as user %q without authenticated decryption", matchedUser)
+			}
+			if decryptedMetadata != nil || matchedUser != "" {
+				t.Fatalf("discovery returned unexpected result (metadata=%x, user=%q)", decryptedMetadata, matchedUser)
+			}
+		})
 	}
 }
 
-// TestUserDiscoveryMandatoryHint records that a mandatory hint cannot be
-// bypassed. With optional hints, the same authenticated message must fall
-// back safely. Hash collision are optimization misses and must preserve
-// this full fallback.
+// TestUserDiscoveryMandatoryHint records that user hints are mandatory and
+// cannot be bypassed.
 func TestUserDiscoveryMandatoryHint(t *testing.T) {
 	const userName = "fallback-user"
 	credential := cipher.HashPassword([]byte(t.Name()), []byte(userName))
@@ -108,19 +100,10 @@ func TestUserDiscoveryMandatoryHint(t *testing.T) {
 	encryptedMetadataNoHint := encryptDiscoveryMetadata(t, credential, "", users, false, plaintext)
 
 	for _, transport := range discoveryTransports {
-		t.Run(transport.name+"/OptionalHintFallsBack", func(t *testing.T) {
-			decryptedMetadata, matchedUser, err := transport.discover(users, false, encryptedMetadataNoHint)
-			if err != nil {
-				t.Fatalf("optional-hint discovery failed: %v", err)
-			}
-			if !bytes.Equal(decryptedMetadata, plaintext) || matchedUser != userName {
-				t.Fatalf("discovery = (%x, %q), want (%x, %q)", decryptedMetadata, matchedUser, plaintext, userName)
-			}
-		})
-		t.Run(transport.name+"/MandatoryHintRejectsFallback", func(t *testing.T) {
-			decryptedMetadata, matchedUser, err := transport.discover(users, true, encryptedMetadataNoHint)
+		t.Run(transport.name, func(t *testing.T) {
+			decryptedMetadata, matchedUser, err := transport.discover(users, encryptedMetadataNoHint)
 			if err == nil {
-				t.Fatalf("mandatory-hint discovery selected user %q without a usable hint", matchedUser)
+				t.Fatalf("discovery selected user %q without a usable hint", matchedUser)
 			}
 			if decryptedMetadata != nil || matchedUser != "" {
 				t.Fatalf("discovery returned unexpected result (metadata=%x, user=%q)", decryptedMetadata, matchedUser)
@@ -147,17 +130,15 @@ func TestUserDiscoveryHintPrecedence(t *testing.T) {
 	encryptedMetadata := encryptDiscoveryMetadata(t, sharedCredential, hintedUser, users, true, plaintext)
 
 	for _, transport := range discoveryTransports {
-		for _, hintMandatory := range []bool{false, true} {
-			t.Run(fmt.Sprintf("%s/MandatoryHint_%t", transport.name, hintMandatory), func(t *testing.T) {
-				decryptedMetadata, matchedUser, err := transport.discover(users, hintMandatory, encryptedMetadata)
-				if err != nil {
-					t.Fatalf("discovery failed: %v", err)
-				}
-				if !bytes.Equal(decryptedMetadata, plaintext) || matchedUser != hintedUser {
-					t.Fatalf("discovery = (%x, %q), want (%x, %q)", decryptedMetadata, matchedUser, plaintext, hintedUser)
-				}
-			})
-		}
+		t.Run(transport.name, func(t *testing.T) {
+			decryptedMetadata, matchedUser, err := transport.discover(users, encryptedMetadata)
+			if err != nil {
+				t.Fatalf("discovery failed: %v", err)
+			}
+			if !bytes.Equal(decryptedMetadata, plaintext) || matchedUser != hintedUser {
+				t.Fatalf("discovery = (%x, %q), want (%x, %q)", decryptedMetadata, matchedUser, plaintext, hintedUser)
+			}
+		})
 	}
 }
 
@@ -169,34 +150,17 @@ func TestDiscoveryWarmCachedHintMatch(t *testing.T) {
 		makeTestUser("registry-user-b", cipher.HashPassword([]byte("b"), []byte("registry-user-b"))),
 		makeTestUser(target, credential),
 	)
-	publisher, mandatory := testPublisher(users, false)
+	publisher := testPublisher(users)
 	state := publisher.Load()
 	source := Source{key: sourceUserCacheTestKey(301), valid: true}
 	state.cache.recordAuthenticated(source.key, testUserID(t, state, target))
 	encrypted := encryptDiscoveryMetadata(t, credential, target, users, true, newDummyMetadata())
 
-	result, err := discoverUser(publisher, mandatory, encrypted, source, false, nil)
+	result, err := discoverUser(publisher, encrypted, source, false, nil)
 	if err != nil {
 		t.Fatalf("discoverUser() failed: %v", err)
 	}
 	assertDiscovery(t, result, target, matchCachedHint, 1)
-}
-
-func TestDiscoveryOptionalCachedFallback(t *testing.T) {
-	const target = "cached-fallback"
-	credential := cipher.HashPassword([]byte(t.Name()), []byte(target))
-	users := userMap(makeTestUser(target, credential))
-	publisher, mandatory := testPublisher(users, false)
-	state := publisher.Load()
-	source := Source{key: sourceUserCacheTestKey(302), valid: true}
-	state.cache.recordAuthenticated(source.key, testUserID(t, state, target))
-	encrypted := encryptDiscoveryMetadata(t, credential, "", users, false, newDummyMetadata())
-
-	result, err := discoverUser(publisher, mandatory, encrypted, source, false, nil)
-	if err != nil {
-		t.Fatalf("discoverUser() failed: %v", err)
-	}
-	assertDiscovery(t, result, target, matchCachedFallback, 1)
 }
 
 func TestDiscoveryRegistryHintPrecedesCachedSharedCredential(t *testing.T) {
@@ -206,13 +170,13 @@ func TestDiscoveryRegistryHintPrecedesCachedSharedCredential(t *testing.T) {
 	)
 	credential := cipher.HashPassword([]byte(t.Name()), []byte("shared"))
 	users := userMap(makeTestUser(cached, credential), makeTestUser(hinted, credential))
-	publisher, mandatory := testPublisher(users, false)
+	publisher := testPublisher(users)
 	state := publisher.Load()
 	source := Source{key: sourceUserCacheTestKey(303), valid: true}
 	state.cache.recordAuthenticated(source.key, testUserID(t, state, cached))
 	encrypted := encryptDiscoveryMetadata(t, credential, hinted, users, true, newDummyMetadata())
 
-	result, err := discoverUser(publisher, mandatory, encrypted, source, false, nil)
+	result, err := discoverUser(publisher, encrypted, source, false, nil)
 	if err != nil {
 		t.Fatalf("discoverUser() failed: %v", err)
 	}
@@ -223,34 +187,34 @@ func TestDiscoveryMandatoryHintRejectsCachedFallback(t *testing.T) {
 	const target = "cached-but-not-hinted"
 	credential := cipher.HashPassword([]byte(t.Name()), []byte(target))
 	users := userMap(makeTestUser(target, credential))
-	publisher, _ := testPublisher(users, true)
+	publisher := testPublisher(users)
 	state := publisher.Load()
 	source := Source{key: sourceUserCacheTestKey(304), valid: true}
 	state.cache.recordAuthenticated(source.key, testUserID(t, state, target))
 	encrypted := encryptDiscoveryMetadata(t, credential, "unregistered-hint", users, false, newDummyMetadata())
 
-	result := tryState(state, encrypted, source, true)
+	result := tryState(state, encrypted, source)
 	if result.block != nil || result.attempts != 0 {
 		t.Fatalf("mandatory discovery = (block nil=%t, attempts=%d), want rejection without cached fallback", result.block == nil, result.attempts)
 	}
 }
 
-func TestDiscoveryCacheMissPreservesRegistryFallback(t *testing.T) {
-	const target = "z-registry-fallback"
+func TestDiscoveryCacheMissUsesRegistryHint(t *testing.T) {
+	const target = "z-registry-hint"
 	credential := cipher.HashPassword([]byte(t.Name()), []byte(target))
 	users := userMap(
 		makeTestUser("a-wrong-user", cipher.HashPassword([]byte("wrong"), []byte("a-wrong-user"))),
 		makeTestUser(target, credential),
 	)
-	publisher, mandatory := testPublisher(users, false)
+	publisher := testPublisher(users)
 	source := Source{key: sourceUserCacheTestKey(305), valid: true}
-	encrypted := encryptDiscoveryMetadata(t, credential, "", users, false, newDummyMetadata())
+	encrypted := encryptDiscoveryMetadata(t, credential, target, users, true, newDummyMetadata())
 
-	result, err := discoverUser(publisher, mandatory, encrypted, source, false, nil)
+	result, err := discoverUser(publisher, encrypted, source, false, nil)
 	if err != nil {
 		t.Fatalf("discoverUser() failed: %v", err)
 	}
-	assertDiscovery(t, result, target, matchRegistryFallback, 2)
+	assertDiscovery(t, result, target, matchRegistryHint, 1)
 }
 
 func TestDiscoveryMultipleCachedUsers(t *testing.T) {
@@ -261,36 +225,36 @@ func TestDiscoveryMultipleCachedUsers(t *testing.T) {
 	firstCredential := cipher.HashPassword([]byte("first"), []byte(first))
 	targetCredential := cipher.HashPassword([]byte(t.Name()), []byte(target))
 	users := userMap(makeTestUser(first, firstCredential), makeTestUser(target, targetCredential))
-	publisher, mandatory := testPublisher(users, false)
+	publisher := testPublisher(users)
 	state := publisher.Load()
 	source := Source{key: sourceUserCacheTestKey(306), valid: true}
 	state.cache.recordAuthenticated(source.key, testUserID(t, state, first))
 	state.cache.recordAuthenticated(source.key, testUserID(t, state, target))
-	encrypted := encryptDiscoveryMetadata(t, targetCredential, "", users, false, newDummyMetadata())
+	encrypted := encryptDiscoveryMetadata(t, targetCredential, target, users, true, newDummyMetadata())
 
-	result, err := discoverUser(publisher, mandatory, encrypted, source, false, nil)
+	result, err := discoverUser(publisher, encrypted, source, false, nil)
 	if err != nil {
 		t.Fatalf("discoverUser() failed: %v", err)
 	}
-	assertDiscovery(t, result, target, matchCachedFallback, 2)
+	assertDiscovery(t, result, target, matchCachedHint, 1)
 }
 
 func TestDiscoverySkipsInvalidCachedID(t *testing.T) {
 	const target = "valid-cached-user"
 	credential := cipher.HashPassword([]byte(t.Name()), []byte(target))
 	users := userMap(makeTestUser(target, credential))
-	publisher, mandatory := testPublisher(users, false)
+	publisher := testPublisher(users)
 	state := publisher.Load()
 	source := Source{key: sourceUserCacheTestKey(307), valid: true}
 	state.cache.recordAuthenticated(source.key, uint32(len(state.users)+100))
 	state.cache.recordAuthenticated(source.key, testUserID(t, state, target))
-	encrypted := encryptDiscoveryMetadata(t, credential, "", users, false, newDummyMetadata())
+	encrypted := encryptDiscoveryMetadata(t, credential, target, users, true, newDummyMetadata())
 
-	result, err := discoverUser(publisher, mandatory, encrypted, source, false, nil)
+	result, err := discoverUser(publisher, encrypted, source, false, nil)
 	if err != nil {
 		t.Fatalf("discoverUser() failed: %v", err)
 	}
-	assertDiscovery(t, result, target, matchCachedFallback, 1)
+	assertDiscovery(t, result, target, matchCachedHint, 1)
 }
 
 func TestDiscoveryDoesNotRetryCachedHintFailure(t *testing.T) {
@@ -301,7 +265,7 @@ func TestDiscoveryDoesNotRetryCachedHintFailure(t *testing.T) {
 	wrongCredential := cipher.HashPassword([]byte("wrong"), []byte(cachedWrong))
 	targetCredential := cipher.HashPassword([]byte(t.Name()), []byte(target))
 	users := userMap(makeTestUser(cachedWrong, wrongCredential), makeTestUser(target, targetCredential))
-	publisher, mandatory := testPublisher(users, false)
+	publisher := testPublisher(users)
 	state := publisher.Load()
 	source := Source{key: sourceUserCacheTestKey(308), valid: true}
 	state.cache.recordAuthenticated(source.key, testUserID(t, state, cachedWrong))
@@ -309,11 +273,10 @@ func TestDiscoveryDoesNotRetryCachedHintFailure(t *testing.T) {
 	hintBefore := cipher.ServerHintMatchDecrypt.Load()
 	failedHintBefore := cipher.ServerFailedHintMatchDecrypt.Load()
 
-	result, err := discoverUser(publisher, mandatory, encrypted, source, false, nil)
-	if err != nil {
-		t.Fatalf("discoverUser() failed: %v", err)
+	result := tryState(state, encrypted, source)
+	if result.block != nil || result.attempts != 1 {
+		t.Fatalf("tryState() = (block nil=%t, attempts=%d), want failure after 1 attempt", result.block == nil, result.attempts)
 	}
-	assertDiscovery(t, result, target, matchRegistryFallback, 2)
 	if got := cipher.ServerHintMatchDecrypt.Load() - hintBefore; got != 1 {
 		t.Fatalf("hint-match metric delta = %d, want 1", got)
 	}
@@ -333,44 +296,36 @@ func TestDiscoveryCacheCounterClassification(t *testing.T) {
 		makeTestUser(cachedUser, cachedCredential),
 		makeTestUser(registryUser, registryCredential),
 	)
-	publisher, mandatory := testPublisher(users, false)
+	publisher := testPublisher(users)
 	state := publisher.Load()
 	source := Source{key: sourceUserCacheTestKey(309), valid: true}
 
 	// A cold query is a source miss and enters a full-registry phase.
 	cold := encryptDiscoveryMetadata(t, cachedCredential, cachedUser, users, true, newDummyMetadata())
-	if _, err := discoverUser(publisher, mandatory, cold, source, false, nil); err != nil {
+	if _, err := discoverUser(publisher, cold, source, false, nil); err != nil {
 		t.Fatalf("cold discoverUser() failed: %v", err)
 	}
 	state.cache.recordAuthenticated(source.key, testUserID(t, state, cachedUser))
 
 	// A cached hint winner is both a source and authentication hit, and it
 	// returns before entering a full-registry phase.
-	if _, err := discoverUser(publisher, mandatory, cold, source, false, nil); err != nil {
+	if _, err := discoverUser(publisher, cold, source, false, nil); err != nil {
 		t.Fatalf("warm hinted discoverUser() failed: %v", err)
-	}
-
-	// With no hint, discovery scans the registry hint phase before the cached
-	// optional fallback wins. Authentication hit and full fallback therefore
-	// intentionally overlap.
-	noHint := encryptDiscoveryMetadata(t, cachedCredential, "", users, false, newDummyMetadata())
-	if _, err := discoverUser(publisher, mandatory, noHint, source, false, nil); err != nil {
-		t.Fatalf("warm no-hint discoverUser() failed: %v", err)
 	}
 
 	// An exact source hit whose cached user does not win is not an
 	// authentication hit.
 	registry := encryptDiscoveryMetadata(t, registryCredential, registryUser, users, true, newDummyMetadata())
-	if _, err := discoverUser(publisher, mandatory, registry, source, false, nil); err != nil {
+	if _, err := discoverUser(publisher, registry, source, false, nil); err != nil {
 		t.Fatalf("registry discoverUser() failed: %v", err)
 	}
 
 	want := sourceUserCacheStatsSnapshot{
-		lookups:            4,
-		sourceHits:         3,
+		lookups:            3,
+		sourceHits:         2,
 		sourceMisses:       1,
-		authenticationHits: 2,
-		fullFallbacks:      3,
+		authenticationHits: 1,
+		fullFallbacks:      2,
 		insertions:         1,
 	}
 	if got := state.cache.stats.load(); got != want {
@@ -385,7 +340,7 @@ func TestDiscoverySharedCredentialContextsAreIndependent(t *testing.T) {
 	)
 	credential := cipher.HashPassword([]byte(t.Name()), []byte("shared"))
 	users := userMap(makeTestUser(userA, credential), makeTestUser(userB, credential))
-	publisher, mandatory := testPublisher(users, true)
+	publisher := testPublisher(users)
 	encrypted := map[string][]byte{
 		userA: encryptDiscoveryMetadata(t, credential, userA, users, true, newDummyMetadata()),
 		userB: encryptDiscoveryMetadata(t, credential, userB, users, true, newDummyMetadata()),
@@ -401,7 +356,7 @@ func TestDiscoverySharedCredentialContextsAreIndependent(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			result, err := discoverUser(publisher, mandatory, encrypted[want], Source{}, false, nil)
+			result, err := discoverUser(publisher, encrypted[want], Source{}, false, nil)
 			if err != nil {
 				errCh <- err
 				return

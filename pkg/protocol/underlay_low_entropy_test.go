@@ -146,6 +146,7 @@ func TestStreamLowEntropySendReceive(t *testing.T) {
 			if err != nil {
 				t.Fatalf("BlockCipherFromPassword() failed: %v", err)
 			}
+			block.SetBlockContext(cipher.BlockContext{UserName: "user"})
 			left, right := net.Pipe()
 			defer left.Close()
 			defer right.Close()
@@ -166,7 +167,6 @@ func TestStreamLowEntropySendReceive(t *testing.T) {
 				sender.block = block.Clone()
 				receiver.serverUsers = testServerUserRegistry(
 					userMap(makeTestUser("user", password)),
-					false,
 				)
 			} else {
 				sender.recv = block.Clone()

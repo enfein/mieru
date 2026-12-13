@@ -352,7 +352,7 @@ func TestPacketServerInvalidNewSessionsDoNotRefreshCache(t *testing.T) {
 	}
 }
 
-func TestPacketServerReloadMandatoryHintAndStatsRace(t *testing.T) {
+func TestPacketServerReloadAndStatsRace(t *testing.T) {
 	const userName = "packet-race-user"
 	credential := cipher.HashPassword([]byte(t.Name()), []byte(userName))
 	users := userMap(makeTestUser(userName, credential))
@@ -368,17 +368,11 @@ func TestPacketServerReloadMandatoryHintAndStatsRace(t *testing.T) {
 	const iterations = 16
 	errCh := make(chan error, iterations)
 	var wg sync.WaitGroup
-	wg.Add(4)
+	wg.Add(3)
 	go func() {
 		defer wg.Done()
 		for i := 0; i < iterations; i++ {
 			mux.SetServerUsers(users)
-		}
-	}()
-	go func() {
-		defer wg.Done()
-		for i := 0; i < iterations; i++ {
-			mux.SetServerUserHintIsMandatory(i%2 == 0)
 		}
 	}()
 	go func() {

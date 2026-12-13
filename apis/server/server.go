@@ -101,7 +101,6 @@ func (ms *mieruServer) Start() error {
 	}
 	ms.mux.SetTrafficPattern(trafficPattern).
 		SetServerUsers(appctlcommon.UserListToMap(ms.config.Config.GetUsers())).
-		SetServerUserHintIsMandatory(ms.config.Config.GetAdvancedSettings().GetUserHintIsMandatory()).
 		SetServerTCPIdleTimeout(tcpIdleTimeout)
 	mtu := common.DefaultMTU
 	if ms.config.Config.GetMtu() != 0 {

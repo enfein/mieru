@@ -216,8 +216,7 @@ type ServerAdvancedSettings struct {
 	// Minimum value: 1s.
 	// If empty, the default interval is used.
 	MetricsLoggingInterval *string `protobuf:"bytes,2,opt,name=metricsLoggingInterval,proto3,oneof" json:"metricsLoggingInterval,omitempty"`
-	// If true, proxy clients must provide user hint,
-	// otherwise proxy server will refuse to decrypt the network packets.
+	// This field has been deprecated and has no effect.
 	UserHintIsMandatory *bool `protobuf:"varint,3,opt,name=userHintIsMandatory,proto3,oneof" json:"userHintIsMandatory,omitempty"`
 	// Server closes TCP underlay if it is idle in both directions
 	// after this amount of time. The TCP underlay is closed even if
