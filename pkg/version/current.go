@@ -16,5 +16,5 @@
 package version
 
 const (
-	AppVersion = "3.40.0"
+	AppVersion = "3.41.0"
 )
