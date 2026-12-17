@@ -142,6 +142,7 @@ func (mc *mieruClient) DialContext(ctx context.Context, addr net.Addr) (net.Conn
 		} else if strings.HasPrefix(netAddrSpec.Network(), "udp") {
 			req.Command = constant.Socks5UDPAssociateCmd
 		} else {
+			conn.Close()
 			return nil, fmt.Errorf("unsupported network type %s", netAddrSpec.Network())
 		}
 		req.DstAddr = netAddrSpec.AddrSpec
@@ -149,6 +150,9 @@ func (mc *mieruClient) DialContext(ctx context.Context, addr net.Addr) (net.Conn
 		earlyConn.SetRequest(req)
 		return earlyConn, nil
 	}
-	_, err = internal.PostDialHandshake(conn, netAddrSpec)
-	return conn, err
+	if _, err := internal.PostDialHandshake(conn, netAddrSpec); err != nil {
+		conn.Close()
+		return nil, err
+	}
+	return conn, nil
 }
