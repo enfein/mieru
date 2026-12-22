@@ -290,6 +290,30 @@ func TestMatchEgressRule(t *testing.T) {
 			},
 			wantAction: appctlpb.EgressAction_PROXY,
 		},
+		{
+			name: "Domain matching explicit rule is case-insensitive",
+			input: egress.Input{
+				Protocol: appctlpb.ProxyProtocol_SOCKS5_PROXY_PROTOCOL,
+				Data:     []byte{5, 1, 0, 3, 10, 'G', 'O', 'O', 'G', 'L', 'E', '.', 'C', 'O', 'M', 1, 187},
+			},
+			wantAction: appctlpb.EgressAction_DIRECT,
+		},
+		{
+			name: "Domain matching explicit rule ignores a trailing dot",
+			input: egress.Input{
+				Protocol: appctlpb.ProxyProtocol_SOCKS5_PROXY_PROTOCOL,
+				Data:     []byte{5, 1, 0, 3, 11, 'g', 'o', 'o', 'g', 'l', 'e', '.', 'c', 'o', 'm', '.', 1, 187},
+			},
+			wantAction: appctlpb.EgressAction_DIRECT,
+		},
+		{
+			name: "Subdomain matching explicit rule is case-insensitive",
+			input: egress.Input{
+				Protocol: appctlpb.ProxyProtocol_SOCKS5_PROXY_PROTOCOL,
+				Data:     []byte{5, 1, 0, 3, 12, 'A', '.', 'G', 'O', 'O', 'G', 'L', 'E', '.', 'C', 'O', 'M', 1, 187},
+			},
+			wantAction: appctlpb.EgressAction_DIRECT,
+		},
 	}
 
 	for _, tt := range tests {

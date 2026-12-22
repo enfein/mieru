@@ -233,11 +233,15 @@ func (s *Server) matchEgressRule(addr net.IP, domain string, rule *appctlpb.Egre
 			}
 		}
 	} else if domain != "" {
-		// Domain name based rule.
+		// Domain name based rule. DNS names are case-insensitive and a
+		// trailing dot denotes the same absolute name, so normalize both
+		// sides before matching.
+		domain = strings.ToLower(strings.TrimSuffix(domain, "."))
 		for _, d := range rule.GetDomainNames() {
 			if d == "*" {
 				return true
 			}
+			d = strings.ToLower(strings.TrimSuffix(d, "."))
 			if domain == d || strings.HasSuffix(domain, "."+d) {
 				return true
 			}
