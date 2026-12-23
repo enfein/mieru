@@ -168,7 +168,9 @@ func (m *Mux) UpdateEndpoints(endpoints []UnderlayProperties) error {
 	for i, p := range new {
 		results[i] = newMuxAcceptErr()
 		wg.Add(1)
-		go m.acceptUnderlayLoop(m.ctx, p, &wg, results[i])
+		// Updates retain the original listeners. Never multiply the initial
+		// socket and batch buffer allowance across successive additions.
+		go m.acceptUnderlayLoop(m.ctx, p, &wg, results[i], false)
 	}
 	wg.Wait()
 	var errs []error
@@ -370,9 +372,14 @@ func (m *Mux) Start() error {
 	if len(m.endpoints) == 0 {
 		return fmt.Errorf("no server listening endpoint found")
 	}
+	udpListeners := 0
 	for _, p := range m.endpoints {
 		if common.IsNilNetAddr(p.LocalAddr()) {
 			return fmt.Errorf("endpoint local address is not set")
+		}
+		switch p.LocalAddr().Network() {
+		case "udp", "udp4", "udp6":
+			udpListeners++
 		}
 	}
 
@@ -381,7 +388,7 @@ func (m *Mux) Start() error {
 	var wg sync.WaitGroup
 	for _, p := range m.endpoints {
 		wg.Add(1)
-		go m.acceptUnderlayLoop(m.ctx, p, &wg, m.acceptErr)
+		go m.acceptUnderlayLoop(m.ctx, p, &wg, m.acceptErr, udpListeners == 1)
 	}
 	wg.Wait()
 	acceptErr := m.acceptErr.get()
@@ -481,7 +488,7 @@ func (m *Mux) newEndpoints(old, new []UnderlayProperties) []UnderlayProperties {
 	return newEndpoints
 }
 
-func (m *Mux) acceptUnderlayLoop(ctx context.Context, properties UnderlayProperties, wg *sync.WaitGroup, acceptErr *muxAcceptErr) {
+func (m *Mux) acceptUnderlayLoop(ctx context.Context, properties UnderlayProperties, wg *sync.WaitGroup, acceptErr *muxAcceptErr, singleUDP bool) {
 	laddr := properties.LocalAddr().String()
 	if laddr == "" {
 		err := fmt.Errorf("underlay local address is empty")
@@ -584,6 +591,15 @@ func (m *Mux) acceptUnderlayLoop(ctx context.Context, properties UnderlayPropert
 			acceptErr.set(err)
 			wg.Done()
 			return
+		}
+		// A single server socket absorbs bursts for all sessions. Keep OS
+		// defaults and avoid per-port batch allocations for port ranges.
+		if udp, ok := conn.(*net.UDPConn); singleUDP && ok {
+			if err := udp.SetReadBuffer(4 << 20); err != nil {
+				log.Warnf("set UDP receive buffer: %v", err)
+			}
+			recordReceiveBuffer(udp)
+			conn = serverPacketConn(udp)
 		}
 		wg.Done()
 		log.Infof("Mux is listening to endpoint %s %s", network, laddr)
