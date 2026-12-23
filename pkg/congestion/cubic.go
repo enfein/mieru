@@ -40,7 +40,7 @@ type CubicSendAlgorithm struct {
 	mode                          cubicOperationMode
 	congestionWindow              uint32
 	windowSizeBeforeLastReduction uint32
-	lastReductionTime             float64 // seconds
+	lastReductionTime             time.Time
 	accumulatedAcks               uint32
 	mu                            sync.RWMutex
 }
@@ -83,7 +83,7 @@ func (c *CubicSendAlgorithm) OnAck() uint32 {
 	}
 	c.accumulatedAcks++
 	k := math.Cbrt(float64(c.windowSizeBeforeLastReduction) * (1 - cubicBeta) / cubicC)
-	t := float64(time.Now().UnixMicro())/1000000 - c.lastReductionTime
+	t := time.Since(c.lastReductionTime).Seconds()
 	c.congestionWindow = uint32(cubicC*(t-k)*(t-k)*(t-k)+float64(c.windowSizeBeforeLastReduction)) + c.accumulatedAcks/16
 	return c.inRange()
 }
@@ -94,12 +94,19 @@ func (c *CubicSendAlgorithm) OnLoss() uint32 {
 	defer c.mu.Unlock()
 
 	c.mode = cubicNormal
-	c.lastReductionTime = float64(time.Now().UnixMicro()) / 1000000
+	c.lastReductionTime = time.Now()
 	c.windowSizeBeforeLastReduction = c.congestionWindow
 	c.accumulatedAcks = 0
 	c.congestionWindow = uint32(float64(c.congestionWindow) * cubicBeta)
 	c.congestionWindow = c.inRange()
 	return c.congestionWindow
+}
+
+// ResumeStartup restarts ACK-driven growth without undoing the loss reduction.
+func (c *CubicSendAlgorithm) ResumeStartup() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.mode = cubicSlowStart
 }
 
 // OnTimeout updates the congestion window size from the connection timeout.
@@ -110,7 +117,7 @@ func (c *CubicSendAlgorithm) OnTimeout() uint32 {
 	c.mode = cubicSlowStart
 	c.congestionWindow = c.minWindowSize
 	c.windowSizeBeforeLastReduction = 0
-	c.lastReductionTime = 0
+	c.lastReductionTime = time.Time{}
 	c.accumulatedAcks = 0
 	return c.congestionWindow
 }

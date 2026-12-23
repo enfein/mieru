@@ -297,6 +297,22 @@ func (t *segmentTree) Ascend(si segmentIterator) {
 	t.tr.Ascend(btree.ItemIteratorG[*segment](si))
 }
 
+// ascendFrom skips already repaired segments without repeatedly scanning the flight.
+func (t *segmentTree) ascendFrom(seq uint32, visit segmentIterator) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.tr.AscendGreaterOrEqual(&segment{metadata: &dataAckStruct{seq: seq}}, btree.ItemIteratorG[*segment](visit))
+}
+
+// first returns the oldest outstanding segment. Server senders hold oLock
+// across inspection and transmission, including cumulative ACK processing.
+func (t *segmentTree) first() *segment {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	seg, _ := t.tr.Min()
+	return seg
+}
+
 // MinSeq returns the minimum sequence number in the SegmentTree.
 func (t *segmentTree) MinSeq() (uint32, error) {
 	t.mu.Lock()
