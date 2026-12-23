@@ -187,6 +187,8 @@ type Session struct {
 	rttStat            *congestion.RTTStats
 	cubicSendAlgorithm *congestion.CubicSendAlgorithm
 	remoteWindowSize   atomic.Uint32
+	feedback           recvFeedback
+	recovery           serverRecovery // guarded by oLock; only used by the UDP server
 
 	wg    sync.WaitGroup
 	rLock sync.Mutex // serialize application read
@@ -362,6 +364,9 @@ func (s *Session) Read(b []byte) (n int, err error) {
 		log.Tracef("%v read %d bytes", s, n)
 	}
 
+	if !s.isClient && s.transportProtocol == common.PacketTransport {
+		s.afterPacketRead()
+	}
 	if m := s.uploadBytes.Load(); !s.isClient && m != nil {
 		(*m).Add(int64(n))
 	}
@@ -736,15 +741,28 @@ func (s *Session) inputData(seg *segment) error {
 			s.wakePacketOutput()
 		}
 
-		// Deliver the segment to recvBuf.
-		s.requestPacketAck()
-		if s.receiveWindowSize() <= 0 {
-			if log.IsLevelEnabled(log.TraceLevel) {
-				log.Tracef("%v dropped %v because the receive window size is 0", s, seg)
+		// Keep one slot for the missing head: a full reorder buffer cannot
+		// advance if it rejects the very packet that closes the gap.
+		seq, _ := seg.Seq()
+		prevNextRecv := s.nextRecv.Load()
+		if s.isClient {
+			s.requestPacketAck()
+		}
+		space := s.receiveWindowSize()
+		if space <= 0 || (!s.isClient && (seq < prevNextRecv || (space == 1 && seq > prevNextRecv))) {
+			if !s.isClient {
+				if seq >= prevNextRecv {
+					windowDrops.Add(1)
+				}
+				s.afterPacketReceive(seq, prevNextRecv, false)
 			}
 			return nil
 		}
 		if !s.recvBuf.Insert(seg) {
+			if !s.isClient {
+				windowDrops.Add(1)
+				s.afterPacketReceive(seq, prevNextRecv, false)
+			}
 			if log.IsLevelEnabled(log.TraceLevel) {
 				log.Tracef("%v dropped %v because insert to receive buffer failed", s, seg)
 			}
@@ -752,7 +770,6 @@ func (s *Session) inputData(seg *segment) error {
 		}
 
 		// Move segments from recvBuf to recvQueue.
-		prevNextRecv := s.nextRecv.Load()
 		if s.waitForRecvQueueSpace() {
 			if err := s.moveRecvBufToRecvQueue(); err != nil {
 				return fmt.Errorf("inputData() failed: %w", err)
@@ -761,7 +778,11 @@ func (s *Session) inputData(seg *segment) error {
 
 		// Make sure the segments moved to recvQueue are acknowledged,
 		// even if an ACK was sent while they were being processed.
-		s.requestPacketAck()
+		if s.isClient {
+			s.requestPacketAck()
+		} else {
+			s.afterPacketReceive(seq, prevNextRecv, true)
+		}
 		if s.advanceRemoteCloseOnData(seg, prevNextRecv) {
 			return nil
 		}
@@ -807,6 +828,9 @@ func (s *Session) inputData(seg *segment) error {
 			} else {
 				s.oLock.Unlock()
 				s.forwardStateTo(sessionEstablished)
+				if s.transportProtocol == common.PacketTransport {
+					s.wakePacketOutput()
+				}
 			}
 		}
 	}
@@ -821,6 +845,9 @@ func (s *Session) inputAck(seg *segment) error {
 	case common.PacketTransport:
 		das := seg.metadata.(*dataAckStruct)
 		s.ackSendBuf(das)
+		if !s.isClient {
+			return nil
+		}
 		unAckSeq := das.unAckSeq
 
 		// Update acknowledge count for early retransmission.
@@ -876,6 +903,10 @@ func (s *Session) inputClose(seg *segment) error {
 // ackSendBuf removes cumulatively acknowledged data segments from sendBuf,
 // updates RTT/congestion/window state, and records outbound close progress.
 func (s *Session) ackSendBuf(das *dataAckStruct) {
+	if !s.isClient {
+		s.serverAck(das)
+		return
+	}
 	unAckSeq := das.unAckSeq
 	ackProgress := false
 	for {
@@ -949,7 +980,7 @@ func (s *Session) moveRecvBufToRecvQueue() error {
 
 		// Update remote window size.
 		das, ok := seg.metadata.(*dataAckStruct)
-		if ok {
+		if ok && s.isClient {
 			s.remoteWindowSize.Store(uint32(das.windowSize))
 		}
 	}
@@ -1174,13 +1205,21 @@ func (s *Session) runOutputOncePacket() {
 		return
 	}
 
-	txCount, stopped := s.retransmitPacketSendBuf()
-	if stopped {
-		return
-	}
-
-	if !s.flushPacketSendQueue(txCount) {
-		return
+	if !s.isClient {
+		// Accept can return before the input loop has installed the session
+		// context. Never charge an unsent first write against the flight.
+		if s.isState(sessionAttached) && !s.isClosing() {
+			return
+		}
+		s.maybeSendPacketAckOrHeartbeat()
+		if !s.sendServerPackets() {
+			return
+		}
+	} else {
+		txCount, stopped := s.retransmitPacketSendBuf()
+		if stopped || !s.flushPacketSendQueue(txCount) {
+			return
+		}
 	}
 
 	if s.isPacketCloseDrainBlocked() && s.isCloseDrainStalled(s.clock.Now().UnixMicro()) {
@@ -1188,10 +1227,12 @@ func (s *Session) runOutputOncePacket() {
 		return
 	}
 
-	s.maybeSendPacketAckOrHeartbeat()
+	if s.isClient {
+		s.maybeSendPacketAckOrHeartbeat()
+	}
 }
 
-// retransmitPacketSendBuf resends due segments in sendBuf and updates nextRetransmissionTime.
+// retransmitPacketSendBuf is the stock client retransmission loop.
 // Retransmissions are not limited by congestion or receive windows.
 func (s *Session) retransmitPacketSendBuf() (txCount int, stopped bool) {
 	if s.sendBuf.Len() == 0 || s.clock.Now().UnixMicro() < s.nextRetransmissionTime.Load() {
@@ -1357,7 +1398,7 @@ func (s *Session) maybeSendPacketAckOrHeartbeat() {
 			sessionID:  s.id,
 			seq:        uint32(mathext.Max(0, int(s.nextSend.Load())-1)),
 			unAckSeq:   s.nextRecv.Load(),
-			windowSize: uint16(s.receiveWindowSize()),
+			windowSize: s.outgoingWindow(),
 		},
 		transport: s.transportProtocol,
 	}
@@ -1415,9 +1456,14 @@ func (s *Session) canSendNextPacketSegment(txCount int) bool {
 func (s *Session) nextPacketOutputDelay() time.Duration {
 	now := s.clock.Now().UnixMicro()
 	var next int64 = math.MaxInt64
-	if s.sendBuf.Len() > 0 {
+	if !s.isClient {
+		if at := s.nextRetransmissionTime.Load(); at > 0 {
+			next = mathext.Min(next, at)
+		}
+	} else if s.sendBuf.Len() > 0 {
 		next = mathext.Min(next, s.nextRetransmissionTime.Load())
-	} else if s.isPacketCloseDrainBlocked() {
+	}
+	if s.isPacketCloseDrainBlocked() {
 		next = mathext.Min(next, s.lastCloseProgressTime.Load()+closeDrainStallTimeout.Microseconds())
 	}
 	if s.isRemoteClosePending() && s.recvQueue.Remaining() > 0 {
@@ -1462,6 +1508,13 @@ func (s *Session) requestPacketAck() {
 	s.wakePacketOutput()
 }
 
+func (s *Session) outgoingWindow() uint16 {
+	if !s.isClient {
+		return s.advertisedWindow()
+	}
+	return uint16(s.receiveWindowSize())
+}
+
 func (s *Session) output(seg *segment, remoteAddr net.Addr) error {
 	switch s.transportProtocol {
 	case common.StreamTransport:
@@ -1469,6 +1522,11 @@ func (s *Session) output(seg *segment, remoteAddr net.Addr) error {
 			return fmt.Errorf("TCPUnderlay.writeOneSegment() failed: %v", err)
 		}
 	case common.PacketTransport:
+		if !s.isClient && isDataProtocol(seg.Protocol()) {
+			das := seg.metadata.(*dataAckStruct)
+			das.unAckSeq = s.nextRecv.Load()
+			das.windowSize = s.advertisedWindow()
+		}
 		err := s.conn.(*PacketUnderlay).writeOneSegment(seg, remoteAddr)
 		if err != nil {
 			if !stderror.IsNotReady(err) {
