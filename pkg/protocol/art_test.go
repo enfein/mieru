@@ -36,7 +36,7 @@ func TestARTRoundFeedback(t *testing.T) {
 	check(2)
 
 	// Three successes in five rounds: E = 1.8. The fourth brings E to
-	// exactly 2. A success counts once even if both extras were cancelled.
+	// exactly 2. A success counts once even if both extras were canceled.
 	for i := 0; i < 3; i++ {
 		c.observe(false, 1)
 	}

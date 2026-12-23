@@ -85,7 +85,7 @@ func (c *artController) credit(delivered int) {
 }
 
 // plan follows the primary retransmission. Charge at reservation, not at
-// transmission: overlapping plans cannot overspend, even if later cancelled.
+// transmission: overlapping plans cannot overspend, even if later canceled.
 func (c *artController) plan(now int64, rtt time.Duration, flight int, burst int) (offsets [2]time.Duration, n int) {
 	us := rtt.Microseconds()
 	if us < 2 {
