@@ -21,6 +21,8 @@ import (
 	"net"
 	"sync"
 	"time"
+
+	"github.com/enfein/mieru/v3/pkg/stderror"
 )
 
 // NewWriteTimeoutConn wraps conn to limit each write to timeout without imposing
@@ -149,4 +151,21 @@ func RoundTrip(ctx context.Context, rw io.ReadWriter, req []byte, maxRespSize in
 	n, err = rw.Read(resp)
 	resp = resp[:n]
 	return
+}
+
+// HandshakeTimeoutHandler is implemented by connections that want to be
+// notified when an application-level handshake times out.
+type HandshakeTimeoutHandler interface {
+	OnHandshakeTimeout()
+}
+
+// NotifyHandshakeTimeout notifies conn if err is a timeout error and conn
+// implements HandshakeTimeoutHandler.
+func NotifyHandshakeTimeout(conn net.Conn, err error) {
+	if !stderror.IsTimeout(err) {
+		return
+	}
+	if handler, ok := conn.(HandshakeTimeoutHandler); ok {
+		handler.OnHandshakeTimeout()
+	}
 }

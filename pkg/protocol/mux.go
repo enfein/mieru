@@ -412,6 +412,11 @@ func (m *Mux) DialContext(ctx context.Context) (net.Conn, error) {
 			return nil, fmt.Errorf("endpoint remote address is not set")
 		}
 	}
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+	}
 
 	var err error
 	m.mu.Lock()

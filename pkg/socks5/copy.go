@@ -19,10 +19,13 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"sync"
 	"sync/atomic"
+	"time"
 
 	apicommon "github.com/enfein/mieru/v3/apis/common"
 	"github.com/enfein/mieru/v3/apis/model"
+	"github.com/enfein/mieru/v3/pkg/common"
 	"github.com/enfein/mieru/v3/pkg/log"
 	"github.com/enfein/mieru/v3/pkg/stderror"
 )
@@ -104,8 +107,30 @@ func BidiCopyUDP(udpConn *net.UDPConn, tunnelConn *apicommon.PacketOverStreamTun
 // This function is aware of socks5 protocol and doesn't copy the socks5 reply header
 // sent by the server.
 // If pendingReq is not empty, it is prepended to proxyConn.
-func BidiCopySocks5(conn, proxyConn io.ReadWriteCloser, pendingReq []byte) error {
+// If handshakeTimeout is positive, it bounds waiting for the server's socks5 reply
+// after the request is written to proxyConn.
+func BidiCopySocks5(conn, proxyConn net.Conn, pendingReq []byte, handshakeTimeout time.Duration) error {
 	errCh := make(chan error, 2)
+	var handshakeMu sync.Mutex
+	handshakeDone := false
+	armHandshakeReadTimeout := func() {
+		if handshakeTimeout <= 0 {
+			return
+		}
+		handshakeMu.Lock()
+		if !handshakeDone {
+			common.SetReadTimeout(proxyConn, handshakeTimeout)
+		}
+		handshakeMu.Unlock()
+	}
+	clearHandshakeReadTimeout := func() {
+		handshakeMu.Lock()
+		handshakeDone = true
+		if handshakeTimeout > 0 {
+			common.SetReadTimeout(proxyConn, 0)
+		}
+		handshakeMu.Unlock()
+	}
 
 	go func() {
 		// conn -> proxyConn
@@ -117,17 +142,19 @@ func BidiCopySocks5(conn, proxyConn io.ReadWriteCloser, pendingReq []byte) error
 		}
 		n, err := conn.Read(buf[reqLen:])
 		if err != nil {
-			proxyConn.Close()
 			errCh <- fmt.Errorf("failed to read connection request from the client: %w", err)
+			proxyConn.Close()
 			return
 		}
 		n += reqLen
 		_, err = proxyConn.Write(buf[:n])
 		if err != nil {
-			proxyConn.Close()
+			common.NotifyHandshakeTimeout(proxyConn, err)
 			errCh <- fmt.Errorf("failed to write connection request to the server: %w", err)
+			proxyConn.Close()
 			return
 		}
+		armHandshakeReadTimeout()
 		_, err = io.Copy(proxyConn, conn)
 		proxyConn.Close()
 		errCh <- err
@@ -136,9 +163,12 @@ func BidiCopySocks5(conn, proxyConn io.ReadWriteCloser, pendingReq []byte) error
 	go func() {
 		// proxyConn -> conn
 		connResp, err := model.ReadSocks5Response(proxyConn)
+		clearHandshakeReadTimeout()
 		if err != nil {
-			conn.Close()
+			common.NotifyHandshakeTimeout(proxyConn, err)
 			errCh <- fmt.Errorf("failed to read connection response from the server: %w", err)
+			conn.Close()
+			proxyConn.Close()
 			return
 		}
 		log.Debugf("HANDSHAKE_NO_WAIT mode socks5 server reply: %v", connResp.Raw)

@@ -327,6 +327,7 @@ func (s *Server) proxySocks5AuthReq(userConn, proxyConn net.Conn) error {
 	authReq = append(authReq, nMethods...)
 	authReq = append(authReq, methods...)
 	if _, err := proxyConn.Write(authReq); err != nil {
+		common.NotifyHandshakeTimeout(proxyConn, err)
 		return fmt.Errorf("failed to write authentication request to the server: %w", err)
 	}
 
@@ -334,6 +335,7 @@ func (s *Server) proxySocks5AuthReq(userConn, proxyConn net.Conn) error {
 	common.SetReadTimeout(proxyConn, s.config.HandshakeTimeout)
 	authResp := make([]byte, 2)
 	if _, err := io.ReadFull(proxyConn, authResp); err != nil {
+		common.NotifyHandshakeTimeout(proxyConn, err)
 		return fmt.Errorf("failed to read authentication response from the socks5 server: %w", err)
 	}
 	if _, err := userConn.Write(authResp); err != nil {
@@ -381,6 +383,7 @@ func (s *Server) proxySocks5ConnReq(userConn, proxyConn net.Conn) (*net.UDPConn,
 
 	// Send the connection request to the server.
 	if _, err := proxyConn.Write(connReq); err != nil {
+		common.NotifyHandshakeTimeout(proxyConn, err)
 		return nil, nil, fmt.Errorf("failed to write connection request to the server: %w", err)
 	}
 	log.Debugf("Sent socks5 request %v to server", connReq)
@@ -389,6 +392,7 @@ func (s *Server) proxySocks5ConnReq(userConn, proxyConn net.Conn) (*net.UDPConn,
 	common.SetReadTimeout(proxyConn, s.config.HandshakeTimeout)
 	connResp, err := model.ReadSocks5Response(proxyConn)
 	if err != nil {
+		common.NotifyHandshakeTimeout(proxyConn, err)
 		return nil, nil, fmt.Errorf("failed to read connection response from the server: %w", err)
 	}
 	log.Debugf("Received socks5 response %v from server", connResp.Raw)

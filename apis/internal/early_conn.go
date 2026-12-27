@@ -25,6 +25,7 @@ import (
 
 	"github.com/enfein/mieru/v3/apis/constant"
 	"github.com/enfein/mieru/v3/apis/model"
+	"github.com/enfein/mieru/v3/pkg/common"
 )
 
 // EarlyConn implements net.Conn interface.
@@ -130,15 +131,17 @@ func (c *EarlyConn) doHandshakeAndWrite(b []byte) error {
 		buf.Write(b)
 	}
 	if _, err := c.Conn.Write(buf.Bytes()); err != nil {
+		common.NotifyHandshakeTimeout(c.Conn, err)
 		return fmt.Errorf("failed to write socks5 object to the connection: %w", err)
 	}
 
 	// Read the response.
-	c.Conn.SetReadDeadline(time.Now().Add(10 * time.Second))
+	c.Conn.SetReadDeadline(time.Now().Add(defaultPostDialHandshakeTimeout))
 	defer c.Conn.SetReadDeadline(time.Time{})
 
 	var resp model.Response
 	if err := resp.ReadFromSocks5(c.Conn); err != nil {
+		common.NotifyHandshakeTimeout(c.Conn, err)
 		return fmt.Errorf("failed to read socks5 response from the server: %w", err)
 	}
 	if resp.Reply != constant.Socks5ReplySuccess {

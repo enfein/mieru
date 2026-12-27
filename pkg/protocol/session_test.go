@@ -30,6 +30,7 @@ import (
 	"github.com/enfein/mieru/v3/pkg/appctl/appctlpb"
 	"github.com/enfein/mieru/v3/pkg/cipher"
 	"github.com/enfein/mieru/v3/pkg/common"
+	"github.com/enfein/mieru/v3/pkg/stderror"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -1585,6 +1586,164 @@ func TestSessionReceiveWindowSize(t *testing.T) {
 	}
 	if got := s.receiveWindowSize(); got != segmentTreeCapacity-2 {
 		t.Fatalf("receiveWindowSize() with recvBuf and recvQueue = %d, want %d", got, segmentTreeCapacity-2)
+	}
+}
+
+func TestScheduleControllerSetRemainingTimeZero(t *testing.T) {
+	sc := &ScheduleController{}
+	if sc.IsDisabled() {
+		t.Fatal("new ScheduleController should not be disabled")
+	}
+	sc.SetRemainingTime(0)
+	if !sc.IsDisabled() {
+		t.Fatal("ScheduleController.IsDisabled() = false immediately after SetRemainingTime(0), want true")
+	}
+	if sc.IncPending() {
+		t.Fatal("ScheduleController.IncPending() = true after SetRemainingTime(0), want false")
+	}
+}
+
+func TestSessionDeadlineWakeupAndPersistence(t *testing.T) {
+	s := NewSession(1, true, 1400, nil, nil)
+	s.transportProtocol = common.StreamTransport
+	s.forwardStateTo(sessionAttached)
+
+	// Set a long read deadline, block Read() in a goroutine, then immediately expire it.
+	if err := s.SetReadDeadline(time.Now().Add(10 * time.Second)); err != nil {
+		t.Fatalf("SetReadDeadline() failed: %v", err)
+	}
+	readErrCh := make(chan error, 1)
+	go func() {
+		buf := make([]byte, 4)
+		_, err := s.Read(buf)
+		readErrCh <- err
+	}()
+	time.Sleep(30 * time.Millisecond)
+	start := time.Now()
+	if err := s.SetReadDeadline(time.Now()); err != nil {
+		t.Fatalf("SetReadDeadline(now) failed: %v", err)
+	}
+	select {
+	case err := <-readErrCh:
+		if !errors.Is(err, stderror.ErrTimeout) {
+			t.Fatalf("Read() err = %v, want ErrTimeout", err)
+		}
+		if elapsed := time.Since(start); elapsed > time.Second {
+			t.Fatalf("Read() took %v to wake up after deadline update", elapsed)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("Read() did not wake up when SetReadDeadline(now) was called")
+	}
+
+	// Deadline persists across reads until cleared with zero time.
+	if err := s.SetReadDeadline(time.Now().Add(80 * time.Millisecond)); err != nil {
+		t.Fatalf("SetReadDeadline() failed: %v", err)
+	}
+	if !s.recvQueue.Insert(testDataSegment(1, 0, []byte("ab"), common.StreamTransport)) {
+		t.Fatal("insert segment to recvQueue failed")
+	}
+	first := make([]byte, 2)
+	if _, err := s.Read(first); err != nil {
+		t.Fatalf("first Read() failed: %v", err)
+	}
+	second := make([]byte, 2)
+	if _, err := s.Read(second); !errors.Is(err, stderror.ErrTimeout) {
+		t.Fatalf("second Read() err = %v, want ErrTimeout", err)
+	}
+
+	// Clearing read deadline allows subsequent reads after deadline was previously expired.
+	if err := s.SetReadDeadline(time.Time{}); err != nil {
+		t.Fatalf("SetReadDeadline(zero) failed: %v", err)
+	}
+	if !s.recvQueue.Insert(testDataSegment(1, 1, []byte("cd"), common.StreamTransport)) {
+		t.Fatal("insert segment to recvQueue failed")
+	}
+	third := make([]byte, 2)
+	if _, err := s.Read(third); err != nil || string(third) != "cd" {
+		t.Fatalf("third Read() = %q, %v; want %q, nil", string(third), err, "cd")
+	}
+}
+
+func TestSessionOnHandshakeTimeout(t *testing.T) {
+	tests := []struct {
+		name         string
+		setup        func() (*Session, Underlay)
+		wantDisabled bool
+	}{
+		{
+			name: "client_stream_opening_disables_underlay",
+			setup: func() (*Session, Underlay) {
+				u := &StreamUnderlay{baseUnderlay: *newBaseUnderlay(true, 1400, nil)}
+				s := NewSession(1, true, 1400, nil, nil)
+				s.conn = u
+				s.transportProtocol = common.StreamTransport
+				s.forwardStateTo(sessionAttached)
+				s.openSessionRequestSent.Store(true)
+				return s, u
+			},
+			wantDisabled: true,
+		},
+		{
+			name: "client_stream_before_open_sent_keeps_underlay_enabled",
+			setup: func() (*Session, Underlay) {
+				u := &StreamUnderlay{baseUnderlay: *newBaseUnderlay(true, 1400, nil)}
+				s := NewSession(1, true, 1400, nil, nil)
+				s.conn = u
+				s.transportProtocol = common.StreamTransport
+				s.forwardStateTo(sessionAttached)
+				return s, u
+			},
+			wantDisabled: false,
+		},
+		{
+			name: "client_stream_established_keeps_underlay_enabled",
+			setup: func() (*Session, Underlay) {
+				u := &StreamUnderlay{baseUnderlay: *newBaseUnderlay(true, 1400, nil)}
+				s := NewSession(1, true, 1400, nil, nil)
+				s.conn = u
+				s.transportProtocol = common.StreamTransport
+				s.forwardStateTo(sessionEstablished)
+				s.openSessionRequestSent.Store(true)
+				return s, u
+			},
+			wantDisabled: false,
+		},
+		{
+			name: "server_stream_keeps_underlay_enabled",
+			setup: func() (*Session, Underlay) {
+				u := &StreamUnderlay{baseUnderlay: *newBaseUnderlay(false, 1400, nil)}
+				s := NewSession(1, false, 1400, nil, nil)
+				s.conn = u
+				s.transportProtocol = common.StreamTransport
+				s.forwardStateTo(sessionAttached)
+				s.openSessionRequestSent.Store(true)
+				return s, u
+			},
+			wantDisabled: false,
+		},
+		{
+			name: "client_packet_opening_keeps_underlay_enabled",
+			setup: func() (*Session, Underlay) {
+				u := &PacketUnderlay{baseUnderlay: *newBaseUnderlay(true, 1400, nil)}
+				s := NewSession(1, true, 1400, nil, nil)
+				s.conn = u
+				s.transportProtocol = common.PacketTransport
+				s.forwardStateTo(sessionAttached)
+				s.openSessionRequestSent.Store(true)
+				return s, u
+			},
+			wantDisabled: false,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			s, u := tc.setup()
+			s.OnHandshakeTimeout()
+			if got := u.Scheduler().IsDisabled(); got != tc.wantDisabled {
+				t.Fatalf("underlay.Scheduler().IsDisabled() = %v, want %v", got, tc.wantDisabled)
+			}
+		})
 	}
 }
 

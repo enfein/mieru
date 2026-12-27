@@ -16,6 +16,7 @@
 package stderror
 
 import (
+	"context"
 	"errors"
 	"io"
 	"net"
@@ -55,10 +56,12 @@ func IsPermissionDenied(err error) bool {
 
 // IsTimeout returns true if the cause of error is timeout.
 func IsTimeout(err error) bool {
-	if netErr, ok := err.(net.Error); ok {
-		if netErr.Timeout() {
-			return true
-		}
+	if err == nil {
+		return false
 	}
-	return errors.Is(err, ErrTimeout)
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		return true
+	}
+	return errors.Is(err, ErrTimeout) || errors.Is(err, context.DeadlineExceeded)
 }

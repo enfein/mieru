@@ -41,7 +41,7 @@ type ScheduleController struct {
 func (c *ScheduleController) IncPending() (ok bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if !c.disableTime.IsZero() && time.Since(c.disableTime) > 0 {
+	if !c.disableTime.IsZero() && time.Since(c.disableTime) >= 0 {
 		return false
 	}
 	c.pending++
@@ -68,7 +68,7 @@ func (c *ScheduleController) DisableTime() time.Time {
 func (c *ScheduleController) IsDisabled() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return !c.disableTime.IsZero() && time.Since(c.disableTime) > 0
+	return !c.disableTime.IsZero() && time.Since(c.disableTime) >= 0
 }
 
 // Idle returns true if the scheduling has been disabled for the given interval.

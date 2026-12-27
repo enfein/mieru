@@ -121,6 +121,12 @@ func (mc *mieruClient) DialContext(ctx context.Context, addr net.Addr) (net.Conn
 	if !mc.running.Load() {
 		return nil, ErrClientIsNotRunning
 	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 
 	// Check destination address.
 	var netAddrSpec model.NetAddrSpec
@@ -150,7 +156,7 @@ func (mc *mieruClient) DialContext(ctx context.Context, addr net.Addr) (net.Conn
 		earlyConn.SetRequest(req)
 		return earlyConn, nil
 	}
-	if _, err := internal.PostDialHandshake(conn, netAddrSpec); err != nil {
+	if _, err := internal.PostDialHandshake(ctx, conn, netAddrSpec); err != nil {
 		conn.Close()
 		return nil, err
 	}

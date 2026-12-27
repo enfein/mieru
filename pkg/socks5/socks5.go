@@ -295,7 +295,7 @@ func (s *Server) clientServeConn(userConn net.Conn) error {
 	}
 	if udpAssociateConn == nil {
 		if s.config.HandshakeNoWait {
-			return BidiCopySocks5(userConn, proxyConn, pendingConnReq)
+			return BidiCopySocks5(userConn, proxyConn, pendingConnReq, s.config.HandshakeTimeout)
 		}
 		return common.BidiCopy(userConn, proxyConn)
 	}

@@ -143,12 +143,14 @@ type Session struct {
 
 	ready chan struct{} // indicate the session is ready to use
 
-	readDeadline  atomic.Int64 // read deadline, in microseconds since Unix epoch
-	writeDeadline atomic.Int64 // write deadline, in microseconds since Unix epoch
-	inputHasErr   atomic.Bool  // input has error
-	inputErr      chan error   // this channel is closed when input has error
-	outputHasErr  atomic.Bool  // output has error
-	outputErr     chan error   // this channel is closed when output has error
+	readDeadline        atomic.Int64  // read deadline, in microseconds since Unix epoch
+	writeDeadline       atomic.Int64  // write deadline, in microseconds since Unix epoch
+	readDeadlineUpdate  chan struct{} // notify blocked Read() when read deadline changes
+	writeDeadlineUpdate chan struct{} // notify blocked Write() when write deadline changes
+	inputHasErr         atomic.Bool   // input has error
+	inputErr            chan error    // this channel is closed when input has error
+	outputHasErr        atomic.Bool   // output has error
+	outputErr           chan error    // this channel is closed when output has error
 
 	sendQueue *segmentTree  // segments waiting to send
 	sendBuf   *segmentTree  // segments sent but not acknowledged
@@ -238,6 +240,8 @@ func newSessionWithServerUserPolicy(
 		pendingServerUserPolicies: pendingPolicies,
 		trafficPattern:            trafficPattern,
 		ready:                     make(chan struct{}),
+		readDeadlineUpdate:        make(chan struct{}, 1),
+		writeDeadlineUpdate:       make(chan struct{}, 1),
 		inputErr:                  make(chan error),
 		outputErr:                 make(chan error),
 		sendQueue:                 newSegmentTree(segmentSendQueueTreeCapacity),
@@ -281,18 +285,15 @@ func (s *Session) Read(b []byte) (n int, err error) {
 
 	s.rLock.Lock()
 	defer s.rLock.Unlock()
-	defer func() {
-		s.readDeadline.Store(0)
-	}()
 
 	if log.IsLevelEnabled(log.TraceLevel) {
 		log.Tracef("%v trying to read %d bytes", s, len(b))
 	}
 
-	// Stop reading when deadline is reached.
-	var timeC <-chan time.Time
-	if readDeadline := s.readDeadline.Load(); readDeadline != 0 {
-		timeC = time.After(time.Until(time.UnixMicro(readDeadline)))
+	var dlTimer deadlineTimer
+	defer dlTimer.stop()
+	if isDeadlineExpired(s.readDeadline.Load()) {
+		return 0, stderror.ErrTimeout
 	}
 
 	for {
@@ -335,6 +336,11 @@ func (s *Session) Read(b []byte) (n int, err error) {
 				return 0, io.ErrUnexpectedEOF
 			}
 
+			timeC, expired := dlTimer.update(s.readDeadline.Load())
+			if expired {
+				return 0, stderror.ErrTimeout
+			}
+
 			// recvQueue is empty and we haven't read anything.
 			// Wait for incoming segments, close, error, or read deadline.
 			select {
@@ -342,6 +348,8 @@ func (s *Session) Read(b []byte) (n int, err error) {
 				continue
 			case <-s.inputErr:
 			case <-s.closingChan:
+			case <-s.readDeadlineUpdate:
+				continue
 			case <-timeC:
 				return 0, stderror.ErrTimeout
 			}
@@ -379,9 +387,9 @@ func (s *Session) Write(b []byte) (n int, err error) {
 	if s.isStateBefore(sessionAttached, false) {
 		return 0, fmt.Errorf("%v is not ready for Write()", s)
 	}
-	defer func() {
-		s.writeDeadline.Store(0)
-	}()
+	if isDeadlineExpired(s.writeDeadline.Load()) {
+		return 0, stderror.ErrTimeout
+	}
 
 	// Before the first write, client needs to send open session request.
 	// Open session request is sent only once. Underlay may retry if the packet is lost.
@@ -470,33 +478,47 @@ func (s *Session) RemoteAddr() net.Addr {
 
 // SetDeadline implements net.Conn.
 func (s *Session) SetDeadline(t time.Time) error {
-	micros := t.UnixMicro()
-	if t.IsZero() {
-		micros = 0
+	if err := s.SetReadDeadline(t); err != nil {
+		return err
 	}
-	s.readDeadline.Store(micros)
-	s.writeDeadline.Store(micros)
-	return nil
+	return s.SetWriteDeadline(t)
 }
 
 // SetReadDeadline implements net.Conn.
 func (s *Session) SetReadDeadline(t time.Time) error {
-	micros := t.UnixMicro()
-	if t.IsZero() {
-		micros = 0
+	s.readDeadline.Store(deadlineToMicros(t))
+	select {
+	case s.readDeadlineUpdate <- struct{}{}:
+	default:
 	}
-	s.readDeadline.Store(micros)
 	return nil
 }
 
 // SetWriteDeadline implements net.Conn.
 func (s *Session) SetWriteDeadline(t time.Time) error {
-	micros := t.UnixMicro()
-	if t.IsZero() {
-		micros = 0
+	s.writeDeadline.Store(deadlineToMicros(t))
+	select {
+	case s.writeDeadlineUpdate <- struct{}{}:
+	default:
 	}
-	s.writeDeadline.Store(micros)
 	return nil
+}
+
+// OnHandshakeTimeout notifies the session that an application-level handshake
+// timed out. If this client stream session has sent an open session request
+// without receiving any response from the server, scheduling new sessions on
+// the underlying StreamUnderlay is disabled immediately.
+func (s *Session) OnHandshakeTimeout() {
+	if !s.isClient || s.conn == nil || s.transportProtocol != common.StreamTransport {
+		return
+	}
+	if !s.openSessionRequestSent.Load() || !s.isClientOpening() {
+		return
+	}
+	if streamUnderlay, ok := s.conn.(*StreamUnderlay); ok {
+		log.Debugf("Disabling %v after session %d handshake timeout", streamUnderlay, s.id)
+		streamUnderlay.Scheduler().SetRemainingTime(0)
+	}
 }
 
 // UserName returns the user that owns this session,
@@ -965,9 +987,21 @@ func (s *Session) writeChunk(b []byte) (n int, err error) {
 	lowEntropyMode, lowEntropyRotation, sendLowEntropy := s.lowEntropySendConfig()
 
 	// Stop writing when deadline is reached.
-	var timeC <-chan time.Time
-	if writeDeadline := s.writeDeadline.Load(); writeDeadline != 0 {
-		timeC = time.After(time.Until(time.UnixMicro(writeDeadline)))
+	var dlTimer deadlineTimer
+	defer dlTimer.stop()
+	var bpTimer *time.Timer
+	defer func() {
+		if bpTimer != nil {
+			bpTimer.Stop()
+		}
+	}()
+	armBackPressureTimer := func() <-chan time.Time {
+		if bpTimer == nil {
+			bpTimer = time.NewTimer(backPressureDelay)
+		} else {
+			resetTimer(bpTimer, backPressureDelay)
+		}
+		return bpTimer.C
 	}
 
 	seqBeforeWrite, _ := s.sendQueue.MinSeq()
@@ -982,21 +1016,29 @@ func (s *Session) writeChunk(b []byte) (n int, err error) {
 		nFragment = (len(b)-1)/fragmentSize + 1
 	}
 	for s.sendQueue.Remaining() <= nFragment { // reserve one slot for Close()
+		timeC, expired := dlTimer.update(s.writeDeadline.Load())
+		if expired {
+			return 0, stderror.ErrTimeout
+		}
 		select {
 		case <-s.closingChan:
 			return 0, io.ErrClosedPipe
 		case <-s.outputErr:
 			return 0, io.ErrClosedPipe
+		case <-s.writeDeadlineUpdate:
 		case <-timeC:
 			return 0, stderror.ErrTimeout
-		default:
+		case <-armBackPressureTimer(): // add back pressure if queue is full
 		}
-		time.Sleep(backPressureDelay) // add back pressure if queue is full
 	}
 
 	s.oLock.Lock()
 	ptr := b
 	for i := nFragment - 1; i >= 0; i-- {
+		if isDeadlineExpired(s.writeDeadline.Load()) {
+			s.oLock.Unlock()
+			return 0, stderror.ErrTimeout
+		}
 		select {
 		case <-s.closingChan:
 			s.oLock.Unlock()
@@ -1004,9 +1046,6 @@ func (s *Session) writeChunk(b []byte) (n int, err error) {
 		case <-s.outputErr:
 			s.oLock.Unlock()
 			return 0, io.ErrClosedPipe
-		case <-timeC:
-			s.oLock.Unlock()
-			return 0, stderror.ErrTimeout
 		default:
 		}
 		var protocol protocolType
@@ -1063,30 +1102,39 @@ func (s *Session) writeChunk(b []byte) (n int, err error) {
 	s.oLock.Unlock()
 
 	// To create back pressure, wait until sendQueue is empty or moving.
-	shouldReturn := false
 	for {
 		select {
 		case <-s.sendQueue.chanEmptyEvent:
-			shouldReturn = true
+			return len(b), nil
 		case <-s.closingChan:
-			shouldReturn = true
+			return len(b), nil
 		case <-s.outputErr:
 			return 0, io.ErrClosedPipe
-		case <-timeC:
-			return 0, stderror.ErrTimeout
 		// do not consume s.sendQueue.chanNotEmptyEvent,
 		// because it is used to drive the output loop.
 		default:
-		}
-		if shouldReturn {
-			break
 		}
 
 		seqAfterWrite, err := s.sendQueue.MinSeq()
 		if err != nil || seqAfterWrite > seqBeforeWrite {
 			break
-		} else {
-			time.Sleep(backPressureDelay) // add back pressure if send queue is not moving
+		}
+
+		timeC, expired := dlTimer.update(s.writeDeadline.Load())
+		if expired {
+			return 0, stderror.ErrTimeout
+		}
+		select {
+		case <-s.sendQueue.chanEmptyEvent:
+			return len(b), nil
+		case <-s.closingChan:
+			return len(b), nil
+		case <-s.outputErr:
+			return 0, io.ErrClosedPipe
+		case <-s.writeDeadlineUpdate:
+		case <-timeC:
+			return 0, stderror.ErrTimeout
+		case <-armBackPressureTimer(): // add back pressure if send queue is not moving
 		}
 	}
 
@@ -1953,6 +2001,60 @@ func resetTimer(timer *time.Timer, d time.Duration) {
 		}
 	}
 	timer.Reset(d)
+}
+
+func deadlineToMicros(t time.Time) int64 {
+	if t.IsZero() {
+		return 0
+	}
+	micros := t.UnixMicro()
+	if micros == 0 {
+		return 1
+	}
+	return micros
+}
+
+func isDeadlineExpired(deadlineMicros int64) bool {
+	return deadlineMicros != 0 && time.Until(time.UnixMicro(deadlineMicros)) <= 0
+}
+
+type deadlineTimer struct {
+	timer    *time.Timer
+	deadline int64
+}
+
+func (d *deadlineTimer) stop() {
+	if d.timer != nil {
+		if !d.timer.Stop() {
+			select {
+			case <-d.timer.C:
+			default:
+			}
+		}
+		d.deadline = 0
+	}
+}
+
+// update arms, resets, or stops the timer according to deadlineMicros.
+// It avoids resetting the timer when deadlineMicros is unchanged.
+// It returns expired=true if the deadline is already in the past.
+func (d *deadlineTimer) update(deadlineMicros int64) (timeC <-chan time.Time, expired bool) {
+	if deadlineMicros == 0 {
+		d.stop()
+		return nil, false
+	}
+	remaining := time.Until(time.UnixMicro(deadlineMicros))
+	if remaining <= 0 {
+		return nil, true
+	}
+	if d.timer == nil {
+		d.timer = time.NewTimer(remaining)
+		d.deadline = deadlineMicros
+	} else if d.deadline != deadlineMicros {
+		resetTimer(d.timer, remaining)
+		d.deadline = deadlineMicros
+	}
+	return d.timer.C, false
 }
 
 // randomHeartbeatJitter returns a duration in [-1s, +1s] at millisecond granularity.

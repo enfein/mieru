@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -760,4 +761,71 @@ func TestHandleForwardingUDP(t *testing.T) {
 	if !bytes.Equal(outUDP, wantUDP) {
 		t.Fatalf("got %v, want %v", outUDP, wantUDP)
 	}
+}
+
+type timeoutNotifyConn struct {
+	net.Conn
+	notified atomic.Int32
+}
+
+func (c *timeoutNotifyConn) OnHandshakeTimeout() {
+	c.notified.Add(1)
+}
+
+func TestProxySocks5HandshakeTimeoutNotifiesConn(t *testing.T) {
+	t.Run("auth_response_timeout", func(t *testing.T) {
+		userClient, userServer := testtool.BufPipe()
+		defer userClient.Close()
+		defer userServer.Close()
+		proxyClient, proxyServer := testtool.BufPipe()
+		defer proxyClient.Close()
+		defer proxyServer.Close()
+
+		// Send SOCKS5 auth request from local user; remote proxy never replies.
+		if _, err := userClient.Write([]byte{constant.Socks5Version, 1, constant.Socks5NoAuth}); err != nil {
+			t.Fatalf("Write() failed: %v", err)
+		}
+
+		s := &Server{
+			config: &Config{
+				HandshakeTimeout: 50 * time.Millisecond,
+			},
+		}
+		wrappedProxy := &timeoutNotifyConn{Conn: proxyClient}
+		err := s.proxySocks5AuthReq(userServer, wrappedProxy)
+		if !stderror.IsTimeout(err) {
+			t.Fatalf("proxySocks5AuthReq() err = %v, want timeout", err)
+		}
+		if got := wrappedProxy.notified.Load(); got != 1 {
+			t.Fatalf("OnHandshakeTimeout() called %d times, want 1", got)
+		}
+	})
+
+	t.Run("conn_response_timeout", func(t *testing.T) {
+		userClient, userServer := testtool.BufPipe()
+		defer userClient.Close()
+		defer userServer.Close()
+		proxyClient, proxyServer := testtool.BufPipe()
+		defer proxyClient.Close()
+		defer proxyServer.Close()
+
+		// Send SOCKS5 CONNECT request from local user; remote proxy never replies.
+		if _, err := userClient.Write([]byte{constant.Socks5Version, constant.Socks5ConnectCmd, 0, constant.Socks5IPv4Address, 127, 0, 0, 1, 0, 80}); err != nil {
+			t.Fatalf("Write() failed: %v", err)
+		}
+
+		s := &Server{
+			config: &Config{
+				HandshakeTimeout: 50 * time.Millisecond,
+			},
+		}
+		wrappedProxy := &timeoutNotifyConn{Conn: proxyClient}
+		_, _, err := s.proxySocks5ConnReq(userServer, wrappedProxy)
+		if !stderror.IsTimeout(err) {
+			t.Fatalf("proxySocks5ConnReq() err = %v, want timeout", err)
+		}
+		if got := wrappedProxy.notified.Load(); got != 1 {
+			t.Fatalf("OnHandshakeTimeout() called %d times, want 1", got)
+		}
+	})
 }
