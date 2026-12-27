@@ -26,6 +26,7 @@ mieru 代理软件由称为 mieru【見える】的客户端软件和称为 mita
 ## 第三方客户端软件
 
 - 桌面 (Windows, MacOS, Linux)
+  - [Caspian-BYOC](https://github.com/Iman/caspian) - 一个 Wi-Fi 热点网关
   - [Clash Verge Rev](https://www.clashverge.dev/)
   - [Mihomo Party](https://mihomo.party/)
   - [NyameBox](https://qr243vbi.github.io/nekobox/#/) - 一个 NekoBox 分支项目
