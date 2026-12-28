@@ -430,8 +430,8 @@ const (
 	// 48 bits of data is encoded into 64 bits chunk.
 	// 16 bits padding is added.
 	LowEntropyMode_LOW_ENTROPY_MODE_48 LowEntropyMode = 3
-	// 56 bits of data is encoded into 64 bits chunk.
-	// 8 bits padding is added.
+	// Deprecated because this can't pass GFW.
+	// It is now equivalent to LOW_ENTROPY_MODE_48.
 	LowEntropyMode_LOW_ENTROPY_MODE_56 LowEntropyMode = 4
 )
 
@@ -733,7 +733,6 @@ type User struct {
 	// Typically this is an email address.
 	Name *string `protobuf:"bytes,1,opt,name=name,proto3,oneof" json:"name,omitempty"`
 	// Raw password.
-	// For safety this shouldn't be persisted at the server side.
 	Password *string `protobuf:"bytes,2,opt,name=password,proto3,oneof" json:"password,omitempty"`
 	// Hashed password.
 	// Stored with hex encoding.

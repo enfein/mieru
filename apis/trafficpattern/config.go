@@ -270,11 +270,15 @@ func (c *Config) generateLowEntropyPattern(seed int, unlockAll bool) {
 
 	if c.original.LowEntropy == nil || c.original.LowEntropy.Mode == nil {
 		if unlockAll {
-			modeCount := len(appctlpb.LowEntropyMode_name)
-			lowEntropy.Mode = appctlpb.LowEntropyMode(rng.FixedInt(modeCount, fmt.Sprintf("%d:lowEntropy.mode", seed))).Enum()
+			// Generate a random number in [0, 3].
+			// Never generate deprecated LOW_ENTROPY_MODE_56 (4).
+			modeRange := 4
+			lowEntropy.Mode = appctlpb.LowEntropyMode(rng.FixedInt(modeRange, fmt.Sprintf("%d:lowEntropy.mode", seed))).Enum()
 		} else {
 			lowEntropy.Mode = appctlpb.LowEntropyMode_LOW_ENTROPY_MODE_OFF.Enum()
 		}
+	} else if lowEntropy.GetMode() == appctlpb.LowEntropyMode_LOW_ENTROPY_MODE_56 {
+		lowEntropy.Mode = appctlpb.LowEntropyMode_LOW_ENTROPY_MODE_48.Enum()
 	}
 
 	if c.original.LowEntropy == nil || c.original.LowEntropy.MaskRotation == nil {

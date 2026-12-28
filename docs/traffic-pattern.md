@@ -108,7 +108,7 @@ Then restart the proxy service to make the changes effective.
             "maxEndPaddingLen": 255
         },
         "lowEntropy": {
-            "mode": "LOW_ENTROPY_MODE_56",
+            "mode": "LOW_ENTROPY_MODE_48",
             "maskRotation": "LOW_ENTROPY_MASK_ROTATE_LEFT_7"
         }
     }
@@ -215,7 +215,7 @@ The low entropy pattern expands encrypted data bodies so only a configured numbe
    - `LOW_ENTROPY_MODE_32` - Carry 32 data bits and add 32 padding bits.
    - `LOW_ENTROPY_MODE_40` - Carry 40 data bits and add 24 padding bits.
    - `LOW_ENTROPY_MODE_48` - Carry 48 data bits and add 16 padding bits.
-   - `LOW_ENTROPY_MODE_56` - Carry 56 data bits and add 8 padding bits.
+   - `LOW_ENTROPY_MODE_56` - Deprecated. Equivalent to `LOW_ENTROPY_MODE_48`.
 2. [Optional] `maskRotation` - Controls how payload positions move between adjacent 64-bit chunks. `LOW_ENTROPY_MASK_NO_ROTATION` keeps the mask fixed. `LOW_ENTROPY_MASK_ROTATE_RIGHT_1` through `_15` rotate it right, while `LOW_ENTROPY_MASK_ROTATE_LEFT_1` through `_15` rotate it left.
 
 Example:
@@ -235,7 +235,7 @@ Client and server settings have different ownership:
 
 Low entropy mode applies only to the encrypted application-data body. It does not transform nonces, encrypted metadata, AEAD authentication tags, session-control payloads, ACK-only segments, or the separate middle and end padding configured by `padding`.
 
-The approximate full-chunk body expansion is 2.0x, 1.6x, 1.34x, and 1.15x for modes 32, 40, 48, and 56 respectively. A final partial chunk is always 8 bytes, so short data fragments can have a higher ratio. Mode 32 limits a single TCP application fragment to 32764 bytes; larger writes are split safely. With UDP, mieru reduces the plaintext fragment size so the expanded body, authentication tags, metadata, nonce, and optional padding remain within the configured MTU. Enabling the feature therefore increases bandwidth use and processing work and may reduce effective UDP payload size.
+The approximate full-chunk body expansion is 2.0x, 1.6x, and 1.34x for modes 32, 40, and 48 respectively. A final partial chunk is always 8 bytes, so short data fragments can have a higher ratio. Mode 32 limits a single TCP application fragment to 32764 bytes; larger writes are split safely. With UDP, mieru reduces the plaintext fragment size so the expanded body, authentication tags, metadata, nonce, and optional padding remain within the configured MTU. Enabling the feature therefore increases bandwidth use and processing work and may reduce effective UDP payload size.
 
 ## Implicit Pattern Generation
 

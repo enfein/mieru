@@ -108,7 +108,7 @@ mita apply config <FILE>
             "maxEndPaddingLen": 255
         },
         "lowEntropy": {
-            "mode": "LOW_ENTROPY_MODE_56",
+            "mode": "LOW_ENTROPY_MODE_48",
             "maskRotation": "LOW_ENTROPY_MASK_ROTATE_LEFT_7"
         }
     }
@@ -215,7 +215,7 @@ Nonce 模式功能操纵加密数据包中的 Nonce 前缀。`nonce` 对象支�
    - `LOW_ENTROPY_MODE_32` - 承载 32 位数据并添加 32 位填充。
    - `LOW_ENTROPY_MODE_40` - 承载 40 位数据并添加 24 位填充。
    - `LOW_ENTROPY_MODE_48` - 承载 48 位数据并添加 16 位填充。
-   - `LOW_ENTROPY_MODE_56` - 承载 56 位数据并添加 8 位填充。
+   - `LOW_ENTROPY_MODE_56` - 已弃用，等同于 `LOW_ENTROPY_MODE_48`。
 2. 【可选】`maskRotation` - 控制相邻 64 位数据块之间载荷位置的移动方式。`LOW_ENTROPY_MASK_NO_ROTATION` 保持掩码不变；`LOW_ENTROPY_MASK_ROTATE_RIGHT_1` 至 `_15` 将掩码向右旋转；`LOW_ENTROPY_MASK_ROTATE_LEFT_1` 至 `_15` 将掩码向左旋转。
 
 示例：
@@ -235,7 +235,7 @@ Nonce 模式功能操纵加密数据包中的 Nonce 前缀。`nonce` 对象支�
 
 低熵模式只作用于加密后的应用数据正文。它不会变换 Nonce、加密元数据、AEAD 认证标签、会话控制载荷、纯 ACK 数据段，也不会变换由 `padding` 配置的独立中间填充和末尾填充。
 
-模式 32、40、48 和 56 的完整数据块正文扩展倍数依次约为 2.0、1.6、1.34 和 1.15。最后一个不完整数据块始终占用 8 字节，因此短数据分片的扩展比例可能更高。模式 32 将单个 TCP 应用分片限制为 32764 字节；更大的写入会被安全拆分。使用 UDP 时，mieru 会缩小明文分片，使扩展后的正文、认证标签、元数据、Nonce 和可选填充仍处于配置的 MTU 之内。因此，启用此功能会增加带宽与处理开销，并可能降低有效 UDP 载荷大小。
+模式 32、40 和 48 的完整数据块正文扩展倍数依次约为 2.0、1.6 和 1.34。最后一个不完整数据块始终占用 8 字节，因此短数据分片的扩展比例可能更高。模式 32 将单个 TCP 应用分片限制为 32764 字节；更大的写入会被安全拆分。使用 UDP 时，mieru 会缩小明文分片，使扩展后的正文、认证标签、元数据、Nonce 和可选填充仍处于配置的 MTU 之内。因此，启用此功能会增加带宽与处理开销，并可能降低有效 UDP 载荷大小。
 
 ## 隐式模式生成
 

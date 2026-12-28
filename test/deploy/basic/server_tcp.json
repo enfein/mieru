@@ -28,7 +28,7 @@
     "loggingLevel": "INFO",
     "trafficPattern": {
         "lowEntropy": {
-            "mode": "LOW_ENTROPY_MODE_56"
+            "mode": "LOW_ENTROPY_MODE_48"
         }
     }
 }
