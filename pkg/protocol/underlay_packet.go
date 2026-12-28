@@ -56,6 +56,7 @@ type PacketUnderlay struct {
 
 	// ---- server fields ----
 	serverUsers *serveruser.Registry
+	endpoints   packetSessionIndex
 }
 
 var _ Underlay = &PacketUnderlay{}
@@ -134,6 +135,11 @@ func (u *PacketUnderlay) Close() error {
 	// Unblock any pending I/O before closing sessions.
 	u.conn.SetReadDeadline(time.Now())
 	u.baseUnderlay.Close()
+	if !u.isClient {
+		u.endpoints.mu.Lock()
+		u.endpoints.sessions = nil
+		u.endpoints.mu.Unlock()
+	}
 	// The receiver might have rearmed its idle deadline during session cleanup.
 	u.conn.SetReadDeadline(time.Now())
 	return nil
@@ -155,12 +161,29 @@ func (u *PacketUnderlay) RemoteAddr() net.Addr {
 }
 
 func (u *PacketUnderlay) AddSession(s *Session, remoteAddr net.Addr) error {
+	if !u.isClient {
+		u.closeMutex.Lock()
+		defer u.closeMutex.Unlock()
+		select {
+		case <-u.done:
+			return io.ErrClosedPipe
+		default:
+		}
+	}
+	return u.addPacketSession(s, remoteAddr)
+}
+
+// Server callers hold closeMutex through registration and loop startup.
+func (u *PacketUnderlay) addPacketSession(s *Session, remoteAddr net.Addr) error {
 	if err := u.baseUnderlay.AddSession(s, remoteAddr); err != nil {
 		return err
 	}
 	s.conn = u // override base underlay
 	s.transportProtocol = u.TransportProtocol()
 	s.forwardStateTo(sessionAttached)
+	if !u.isClient {
+		u.indexPacketSession(s)
+	}
 	close(s.ready)
 	log.Debugf("Adding session %d to %v", s.id, u)
 
@@ -265,7 +288,7 @@ func (u *PacketUnderlay) RunEventLoop(ctx context.Context) error {
 				}
 				continue
 			}
-			u.deliverSegmentToSession(session.(*Session), seg)
+			u.dispatchPacketData(session.(*Session), seg)
 		} else {
 			log.Debugf("Ignore unknown protocol %d", seg.metadata.Protocol())
 		}
@@ -299,16 +322,24 @@ func (u *PacketUnderlay) onOpenSessionRequest(seg *segment, remoteAddr net.Addr)
 		return nil
 	}
 	if len(u.readySessions) == cap(u.readySessions) {
+		udpAcceptQueueDrops.Add(1)
 		// Do not register, acknowledge or authenticate an unadmitted session.
 		// The client can retransmit its open request after Accept frees space,
 		// while this shared receiver keeps processing existing sessions.
 		return fmt.Errorf("session accept backlog is full: %w", stderror.ErrNotReady)
 	}
 	session := newSessionWithServerUserPolicy(sessionID, false, u.MTU(), seg.serverUserPolicy, nil, u.trafficPattern)
-	if err := u.AddSession(session, remoteAddr); err != nil {
+	// Publish the already authenticated context before admitting a writer.
+	// The application may write and close immediately after Accept.
+	if seg.block != nil {
+		session.block.Store(&seg.block)
+	}
+	if err := u.addPacketSession(session, remoteAddr); err != nil {
 		return err
 	}
 	if !u.deliverSegmentToSession(session, seg) {
+		u.endpoints.remove(session)
+		u.baseUnderlay.RemoveSession(session)
 		return fmt.Errorf("failed to deliver open session request for session %d", sessionID)
 	}
 	select {
@@ -364,23 +395,38 @@ func (u *PacketUnderlay) onCloseSessionWithAddr(seg *segment, addr net.Addr) err
 		return nil
 	}
 	s := session.(*Session)
-	if !u.deliverSegmentToSession(s, seg) {
-		if log.IsLevelEnabled(log.TraceLevel) {
-			log.Tracef("%v ignored closeSessionRequest or closeSessionResponse segment for closed session %d", u, sessionID)
+	if !u.isClient && !s.isClosed() {
+		// Data dispatch leaves space for both sides' close retries. Even a
+		// flood of duplicate controls must not block the shared receiver or
+		// elicit an early response while the session is still draining.
+		select {
+		case s.recvChan <- seg:
+			return nil
+		case <-s.closedChan:
+		case <-u.done:
+			return nil
+		default:
+			udpCloseQueueDrops.Add(1)
+			return nil
 		}
-		if ss.Protocol() == closeSessionRequest {
-			targetAddr := addr
-			if common.IsNilNetAddr(targetAddr) {
-				targetAddr = s.RemoteAddr()
-			}
-			block := seg.block
-			if block == nil {
-				if p := s.block.Load(); p != nil {
-					block = *p
-				}
-			}
-			u.replyCloseSessionResponse(sessionID, s.nextSend.Load(), targetAddr, block)
+	} else if u.isClient && u.deliverSegmentToSession(s, seg) {
+		return nil
+	}
+	if log.IsLevelEnabled(log.TraceLevel) {
+		log.Tracef("%v ignored closeSessionRequest or closeSessionResponse segment for closed session %d", u, sessionID)
+	}
+	if ss.Protocol() == closeSessionRequest {
+		targetAddr := addr
+		if common.IsNilNetAddr(targetAddr) {
+			targetAddr = s.RemoteAddr()
 		}
+		block := seg.block
+		if block == nil {
+			if p := s.block.Load(); p != nil {
+				block = *p
+			}
+		}
+		u.replyCloseSessionResponse(sessionID, s.nextSend.Load(), targetAddr, block)
 	}
 	return nil
 }
@@ -413,6 +459,15 @@ func (u *PacketUnderlay) replyCloseSessionResponse(sessionID, seq uint32, addr n
 }
 
 func (u *PacketUnderlay) readOneSegment() (*segment, net.Addr, error) {
+	// Peer MTUs may differ. Server AEAD opens allocate fresh plaintext,
+	// metadata is decoded into values and replay retains only a hash and tag.
+	// No segment retains any of the wire bytes after this call.
+	var wire []byte
+	if !u.isClient {
+		buf := bufpool.Acquire(1500)
+		defer buf.Release()
+		wire = buf.Bytes()
+	}
 	for {
 		select {
 		case <-u.done:
@@ -420,9 +475,10 @@ func (u *PacketUnderlay) readOneSegment() (*segment, net.Addr, error) {
 		default:
 		}
 
-		// Peer may select a different MTU.
-		// Use the largest possible value here to avoid error.
-		b := make([]byte, 1500)
+		b := wire
+		if u.isClient {
+			b = make([]byte, 1500)
+		}
 		common.SetReadTimeout(u.conn, readOneSegmentTimeout)
 		// Close may have finished while the idle deadline was being set.
 		select {
@@ -468,7 +524,8 @@ func (u *PacketUnderlay) readOneSegment() (*segment, net.Addr, error) {
 		// Read encrypted metadata.
 		encryptedMeta := b[:packetNonHeaderPosition]
 		isNewSessionReplay := false
-		if packetReplayCache.IsDuplicate(encryptedMeta[:cipher.DefaultOverhead], addr.String()) {
+		endpoint := addr.String()
+		if packetReplayCache.IsDuplicate(encryptedMeta[:cipher.DefaultOverhead], endpoint) {
 			replay.NewSession.Add(1)
 			isNewSessionReplay = true
 		}
@@ -493,12 +550,10 @@ func (u *PacketUnderlay) readOneSegment() (*segment, net.Addr, error) {
 			var decrypted bool
 			var err error
 			// Try existing sessions.
-			decryptedMeta, blockCipher, matchedPolicy, decrypted = u.tryDecryptExistingSession(encryptedMeta, addr)
+			decryptedMeta, blockCipher, matchedPolicy, decrypted = u.tryDecryptExistingSession(encryptedMeta, endpoint)
 
 			if !decrypted {
-				// Existing-session lookup intentionally remains first and scans
-				// the session registry. Source-IP candidates are consulted only
-				// after that direct path fails.
+				// Consult source-IP candidates only after the exact endpoint misses.
 				cipher.ServerIterateDecrypt.Add(1)
 				source := serveruser.SourceFromAddr(addr)
 				blockCipher, decryptedMeta, authentication, err = u.serverTryDecryptMetadataForNewSession(encryptedMeta, source)
@@ -710,8 +765,10 @@ func (u *PacketUnderlay) writeOneSegment(seg *segment, addr net.Addr) error {
 		return fmt.Errorf("can't write to %v, server address is %v", addr, u.serverAddr)
 	}
 
-	u.sendMutex.Lock()
-	defer u.sendMutex.Unlock()
+	if u.isClient {
+		u.sendMutex.Lock()
+		defer u.sendMutex.Unlock()
+	}
 
 	var blockCipher cipher.BlockCipher
 	if u.isClient {
@@ -733,17 +790,56 @@ func (u *PacketUnderlay) writeOneSegment(seg *segment, addr net.Addr) error {
 				return fmt.Errorf("session %d not found", sessionID)
 			}
 			s := session.(*Session)
-			if s.block.Load() == nil {
+			if p := s.block.Load(); p == nil {
 				// stderror.ErrNotReady is needed to trigger stderror.ShouldRetry.
 				return fmt.Errorf("%v cipher block is not ready, please try again later: %w", s, stderror.ErrNotReady)
 			} else {
-				blockCipher = *s.block.Load()
+				blockCipher = *p
 			}
 		}
 	}
 
 	if blockCipher == nil {
 		panic(fmt.Sprintf("%v cipher block is not ready", u))
+	}
+
+	var packet encodedPacket
+	err := u.encodePacket(seg, blockCipher, &packet)
+	if packet.buf != nil {
+		defer packet.buf.Release()
+	}
+	if err != nil {
+		return err
+	}
+	// Session.oLock orders data, ACKs and close; stateless encryption is
+	// complete and each writer owns its buffer until WriteTo returns.
+	data := packet.buf.Bytes()
+	if _, err := u.conn.WriteTo(data, addr); err != nil {
+		return fmt.Errorf("WriteTo() failed: %w", err)
+	}
+	u.outBytes.Add(int64(len(data)))
+	if u.isClient {
+		metrics.UploadBytes.Add(int64(len(data)))
+	} else {
+		metrics.DownloadBytes.Add(int64(len(data)))
+	}
+	metrics.OutputPaddingBytes.Add(int64(packet.padding))
+	if packet.lowEntropyPadding > 0 {
+		metrics.OutputLowEntropyPaddingBytes.Add(int64(packet.lowEntropyPadding))
+	}
+	return nil
+}
+
+type encodedPacket struct {
+	buf                        *bufpool.Buffer
+	padding, lowEntropyPadding int
+}
+
+// The caller releases packet.buf even if encoding fails after allocation.
+func (u *PacketUnderlay) encodePacket(seg *segment, blockCipher cipher.BlockCipher, packet *encodedPacket) error {
+	if !u.isClient {
+		u.sendMutex.Lock()
+		defer u.sendMutex.Unlock()
 	}
 
 	if ss, ok := toSessionStruct(seg.metadata); ok {
@@ -762,9 +858,8 @@ func (u *PacketUnderlay) writeOneSegment(seg *segment, addr net.Addr) error {
 		if len(seg.payload) > 0 {
 			encryptedPayloadLen = len(seg.payload) + blockCipher.Overhead()
 		}
-		buf := bufpool.Acquire(encryptedMetadataLen + encryptedPayloadLen + len(padding))
-		defer buf.Release()
-		dataToSend := buf.Bytes()
+		packet.buf = bufpool.Acquire(encryptedMetadataLen + encryptedPayloadLen + len(padding))
+		dataToSend := packet.buf.Bytes()
 		if err := blockCipher.Encrypt(dataToSend[:0], plaintextMetadata); err != nil {
 			return fmt.Errorf("Encrypt() failed: %w", err)
 		}
@@ -777,16 +872,7 @@ func (u *PacketUnderlay) writeOneSegment(seg *segment, addr net.Addr) error {
 			offset += encryptedPayloadLen
 		}
 		copy(dataToSend[offset:], padding)
-		if _, err := u.conn.WriteTo(dataToSend, addr); err != nil {
-			return fmt.Errorf("WriteTo() failed: %w", err)
-		}
-		u.outBytes.Add(int64(len(dataToSend)))
-		if u.isClient {
-			metrics.UploadBytes.Add(int64(len(dataToSend)))
-		} else {
-			metrics.DownloadBytes.Add(int64(len(dataToSend)))
-		}
-		metrics.OutputPaddingBytes.Add(int64(len(padding)))
+		packet.padding = len(padding)
 	} else if das, ok := toDataAckStruct(seg.metadata); ok {
 		lowEntropy := isLowEntropyProtocol(das.Protocol())
 		if lowEntropy {
@@ -817,9 +903,8 @@ func (u *PacketUnderlay) writeOneSegment(seg *segment, addr net.Addr) error {
 				wirePayloadLen = int(das.payloadLen) + blockCipher.Overhead()
 			}
 		}
-		buf := bufpool.Acquire(encryptedMetadataLen + len(padding1) + wirePayloadLen + len(padding2))
-		defer buf.Release()
-		dataToSend := buf.Bytes()
+		packet.buf = bufpool.Acquire(encryptedMetadataLen + len(padding1) + wirePayloadLen + len(padding2))
+		dataToSend := packet.buf.Bytes()
 		if err := blockCipher.Encrypt(dataToSend[:0], plaintextMetadata); err != nil {
 			return fmt.Errorf("Encrypt() failed: %w", err)
 		}
@@ -844,19 +929,9 @@ func (u *PacketUnderlay) writeOneSegment(seg *segment, addr net.Addr) error {
 		if lowEntropy && len(dataToSend) > u.mtu {
 			return fmt.Errorf("low entropy datagram length %d exceeds MTU %d", len(dataToSend), u.mtu)
 		}
-		if _, err := u.conn.WriteTo(dataToSend, addr); err != nil {
-			return fmt.Errorf("WriteTo() failed: %w", err)
-		}
-		u.outBytes.Add(int64(len(dataToSend)))
-		if u.isClient {
-			metrics.UploadBytes.Add(int64(len(dataToSend)))
-		} else {
-			metrics.DownloadBytes.Add(int64(len(dataToSend)))
-		}
-		metrics.OutputPaddingBytes.Add(int64(len(padding1)))
-		metrics.OutputPaddingBytes.Add(int64(len(padding2)))
+		packet.padding = len(padding1) + len(padding2)
 		if lowEntropy {
-			metrics.OutputLowEntropyPaddingBytes.Add(int64(das.payloadLen) - int64(das.extractedPayloadLen))
+			packet.lowEntropyPadding = int(das.payloadLen) - int(das.extractedPayloadLen)
 		}
 	} else {
 		return stderror.ErrInvalidArgument
@@ -881,27 +956,6 @@ func (u *PacketUnderlay) serverTryDecryptMetadataForNewSession(encryptedMeta []b
 	return matchedBlock, decryptedMetadata, authentication, nil
 }
 
-func (u *PacketUnderlay) tryDecryptExistingSession(encryptedMeta []byte, addr net.Addr) (decryptedMeta []byte, blockCipher cipher.BlockCipher, matchedPolicy serveruser.Policy, decrypted bool) {
-	u.sessionMap.Range(func(_, value any) bool {
-		session := value.(*Session)
-		sessionBlock := session.block.Load()
-		if sessionBlock != nil && isSamePacketAddr(session.RemoteAddr(), addr) {
-			plaintext, err := (*sessionBlock).Decrypt(encryptedMeta)
-			if err == nil {
-				decryptedMeta = plaintext
-				blockCipher = *sessionBlock
-				if policy := session.userPolicy.Load(); policy != nil {
-					matchedPolicy = *policy
-				}
-				decrypted = true
-				return false
-			}
-		}
-		return true
-	})
-	return
-}
-
 func (u *PacketUnderlay) cleanSessions() {
 	u.sessionMap.Range(func(k, v any) bool {
 		session := v.(*Session)
@@ -924,18 +978,4 @@ func (u *PacketUnderlay) cleanSessions() {
 		}
 		return true
 	})
-}
-
-// isSamePacketAddr compares UDP endpoints. If input type is not *net.UDPAddr,
-// use string comparison to check if they are the same address.
-func isSamePacketAddr(a, b net.Addr) bool {
-	aUDP, aOK := a.(*net.UDPAddr)
-	bUDP, bOK := b.(*net.UDPAddr)
-	if aOK && bOK {
-		if aUDP == nil || bUDP == nil {
-			return aUDP == bUDP
-		}
-		return aUDP.Port == bUDP.Port && aUDP.Zone == bUDP.Zone && aUDP.IP.Equal(bUDP.IP)
-	}
-	return a.String() == b.String()
 }

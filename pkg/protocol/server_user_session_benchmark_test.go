@@ -25,7 +25,7 @@ import (
 
 type udpSessionBench struct {
 	underlay          *PacketUnderlay
-	remoteAddr        net.Addr
+	remoteAddr        string
 	encryptedMetadata []byte
 }
 
@@ -54,8 +54,9 @@ func newUDPSessionBench(b *testing.B, sessionCount int, sameSource bool) *udpSes
 		block := wrongBlock
 		session.block.Store(&block)
 		underlay.sessionMap.Store(uint32(i+1), session)
+		underlay.indexPacketSession(session)
 	}
-	return &udpSessionBench{underlay: underlay, remoteAddr: remoteAddr, encryptedMetadata: encryptedMetadata}
+	return &udpSessionBench{underlay: underlay, remoteAddr: remoteAddr.String(), encryptedMetadata: encryptedMetadata}
 }
 
 func BenchmarkUDPSessionLookup(b *testing.B) {
