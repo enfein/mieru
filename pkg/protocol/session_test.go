@@ -2019,3 +2019,138 @@ func (f *filterPacketListenerFactory) ListenPacket(ctx context.Context, network,
 	}
 	return &filterPacketConn{PacketConn: conn, shouldDropWrite: f.shouldDropWrite}, nil
 }
+
+// TestStreamSessionRecvByteLimit keeps the application from reading while a
+// stream sender pushes as fast as the receive path accepts, then measures how
+// many payload bytes one stalled session holds.
+func TestStreamSessionRecvByteLimit(t *testing.T) {
+	tests := []struct {
+		name        string
+		payloadSize int
+		wantQueue   int
+		wantTotal   int
+	}{
+		{"maxPDU", maxPDU, 4 << 20, (4+8)<<20 + maxPDU},
+		{"2KiB", 2048, 4 << 20, (4+8)<<20 + maxPDU},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			s := NewSession(1, true, 1400, nil, nil)
+			s.transportProtocol = common.StreamTransport
+			s.forwardStateTo(sessionEstablished)
+
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			inputDone := make(chan error, 1)
+			go func() {
+				inputDone <- s.runInputLoop(ctx)
+			}()
+
+			var accepted atomic.Int64
+			stop := make(chan struct{})
+			feederDone := make(chan struct{})
+			go func() {
+				defer close(feederDone)
+				var seq uint32
+				for {
+					payload := make([]byte, tc.payloadSize)
+					payload[0] = byte(seq)
+					payload[len(payload)-1] = byte(seq >> 8)
+					seg := &segment{
+						metadata: &dataAckStruct{
+							baseStruct: baseStruct{protocol: uint8(dataServerToClient)},
+							sessionID:  s.id,
+							seq:        seq,
+							windowSize: uint16(segmentTreeCapacity),
+							payloadLen: uint16(tc.payloadSize),
+						},
+						payload:   payload,
+						transport: common.StreamTransport,
+					}
+					select {
+					case s.recvChan <- seg:
+						accepted.Add(1)
+						seq++
+					case <-stop:
+						return
+					case <-s.closedChan:
+						return
+					}
+				}
+			}()
+
+			// Wait until receive-side backpressure makes the feeder stop making progress.
+			deadline := time.After(10 * time.Second)
+			last := int64(-1)
+			for {
+				cur := accepted.Load()
+				if cur != last {
+					last = cur
+					time.Sleep(20 * time.Millisecond)
+					continue
+				}
+				time.Sleep(150 * time.Millisecond)
+				if accepted.Load() == last {
+					break
+				}
+				select {
+				case <-deadline:
+					t.Fatal("timed out waiting for receive backpressure")
+				default:
+				}
+			}
+			close(stop)
+			<-feederDone
+
+			queueSegs := s.recvQueue.Len()
+			queueBytes := 0
+			s.recvQueue.Ascend(func(seg *segment) bool {
+				queueBytes += len(seg.payload)
+				return true
+			})
+			chanSegs := len(s.recvChan)
+			chanBytes := chanSegs * tc.payloadSize
+			totalBytes := queueBytes + chanBytes
+			t.Logf("piece=%d: recvQueue=%d segments/%d bytes, recvChan=%d segments/%d bytes, total=%d bytes, accepted=%d",
+				tc.payloadSize, queueSegs, queueBytes, chanSegs, chanBytes, totalBytes, accepted.Load())
+			if queueBytes > tc.wantQueue {
+				t.Errorf("recvQueue holds %d bytes (%d segments), want <= %d bytes", queueBytes, queueSegs, tc.wantQueue)
+			}
+			if totalBytes > tc.wantTotal {
+				t.Errorf("session receive side holds %d bytes, want <= %d bytes", totalBytes, tc.wantTotal)
+			}
+
+			// Draining must return every accepted byte in order.
+			wantBytes := int(accepted.Load()) * tc.payloadSize
+			buf := make([]byte, tc.payloadSize)
+			gotBytes := 0
+			readDeadline := time.After(10 * time.Second)
+			for gotBytes < wantBytes {
+				n, err := s.Read(buf)
+				if err != nil {
+					t.Fatalf("Read() at %d/%d bytes failed: %v", gotBytes, wantBytes, err)
+				}
+				if n == 0 {
+					select {
+					case <-readDeadline:
+						t.Fatalf("timed out draining: got %d/%d bytes", gotBytes, wantBytes)
+					default:
+					}
+					continue
+				}
+				if gotBytes%tc.payloadSize == 0 {
+					seq := uint32(gotBytes / tc.payloadSize)
+					if buf[0] != byte(seq) || buf[len(buf)-1] != byte(seq>>8) {
+						t.Fatalf("segment %d payload corrupted", seq)
+					}
+				}
+				gotBytes += n
+			}
+			cancel()
+			<-inputDone
+			if err := s.Close(); err != nil {
+				t.Fatalf("Close() failed: %v", err)
+			}
+		})
+	}
+}

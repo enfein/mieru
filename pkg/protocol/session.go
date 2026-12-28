@@ -48,6 +48,10 @@ const (
 	// Maximum number of segments in a queue or buffer.
 	segmentTreeCapacity = 4096
 
+	// Maximum payload bytes buffered in a stream session's receive queue.
+	// A segment count limit alone allows 4096 * maxPDU = 128 MiB per slow reader.
+	streamRecvByteLimit = 4 * 1024 * 1024
+
 	// Use a smaller number in sendQueue to produce earlier write backpressure.
 	segmentSendQueueTreeCapacity = 1024
 
@@ -745,7 +749,7 @@ func (s *Session) inputData(seg *segment) error {
 	switch s.transportProtocol {
 	case common.StreamTransport:
 		// Deliver the segment directly to recvQueue.
-		if s.waitForRecvQueueSpace() {
+		if s.waitForRecvQueueSpace(len(seg.payload)) {
 			if !s.recvQueue.Insert(seg) {
 				return fmt.Errorf("inputData() failed: insert %v to receive queue failed", seg)
 			}
@@ -775,7 +779,7 @@ func (s *Session) inputData(seg *segment) error {
 
 		// Move segments from recvBuf to recvQueue.
 		prevNextRecv := s.nextRecv.Load()
-		if s.waitForRecvQueueSpace() {
+		if s.waitForRecvQueueSpace(0) {
 			if err := s.moveRecvBufToRecvQueue(); err != nil {
 				return fmt.Errorf("inputData() failed: %w", err)
 			}
@@ -924,14 +928,17 @@ func (s *Session) ackSendBuf(das *dataAckStruct) {
 }
 
 // waitForRecvQueueSpace returns true when the recv queue has empty space.
+// incomingBytes is the payload size of the segment about to be inserted;
+// a positive value applies streamRecvByteLimit to bound buffered bytes.
 // It returns false when the session is closed, or when the queue is full and
 // local Read() has stopped draining because closing began.
-func (s *Session) waitForRecvQueueSpace() bool {
+func (s *Session) waitForRecvQueueSpace(incomingBytes int) bool {
 	for {
 		if s.isClosed() {
 			return false
 		}
-		if s.recvQueue.Remaining() > 0 {
+		if s.recvQueue.Remaining() > 0 &&
+			(incomingBytes == 0 || s.recvQueue.Bytes()+incomingBytes <= streamRecvByteLimit) {
 			return true
 		}
 		select {
