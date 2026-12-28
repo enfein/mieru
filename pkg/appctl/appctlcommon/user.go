@@ -34,21 +34,18 @@ func UserListToMap(users []*pb.User) map[string]*pb.User {
 }
 
 // HashUserPassword replaces user's password with hashed password.
-func HashUserPassword(user *pb.User, keepPlaintext bool) *pb.User {
+func HashUserPassword(user *pb.User) *pb.User {
 	if user == nil || user.GetPassword() == "" {
 		return user
 	}
 	user.HashedPassword = proto.String(hex.EncodeToString(cipher.HashPassword([]byte(user.GetPassword()), []byte(user.GetName()))))
-	if !keepPlaintext {
-		user.Password = proto.String("")
-	}
 	return user
 }
 
 // HashUserPasswords replaces user's password with hashed password for a slice of users.
-func HashUserPasswords(users []*pb.User, keepPlaintext bool) []*pb.User {
+func HashUserPasswords(users []*pb.User) []*pb.User {
 	for i := 0; i < len(users); i++ {
-		users[i] = HashUserPassword(users[i], keepPlaintext)
+		users[i] = HashUserPassword(users[i])
 	}
 	return users
 }

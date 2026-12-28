@@ -91,7 +91,6 @@ message User {
     optional string name = 1;
 
     // Raw password.
-    // For safety this shouldn't be persisted at the server side.
     optional string password = 2;
 
     // Hashed password.

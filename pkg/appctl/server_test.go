@@ -17,6 +17,7 @@ package appctl
 
 import (
 	"context"
+	"encoding/hex"
 	"fmt"
 	"net"
 	"os"
@@ -24,6 +25,7 @@ import (
 	"testing"
 
 	pb "github.com/enfein/mieru/v3/pkg/appctl/appctlpb"
+	"github.com/enfein/mieru/v3/pkg/cipher"
 	"github.com/enfein/mieru/v3/pkg/common"
 	"github.com/enfein/mieru/v3/pkg/protocol"
 	"google.golang.org/protobuf/proto"
@@ -352,25 +354,29 @@ func TestStoreServerConfigHashesPasswords(t *testing.T) {
 	beforeServerTest(t)
 	defer afterServerTest(t)
 
-	if err := StoreServerConfig(&pb.ServerConfig{Users: []*pb.User{
+	rpcServer := NewServerManagementService()
+	returned, err := rpcServer.SetConfig(context.Background(), &pb.ServerConfig{Users: []*pb.User{
 		{Name: proto.String("user1"), Password: proto.String("password1")},
-	}}); err != nil {
-		t.Fatalf("StoreServerConfig() failed: %v", err)
+	}})
+	if err != nil {
+		t.Fatalf("SetConfig() failed: %v", err)
 	}
-	config, err := LoadServerConfig()
+	loaded, err := LoadServerConfig()
 	if err != nil {
 		t.Fatalf("LoadServerConfig() failed: %v", err)
 	}
-	users := config.GetUsers()
-	if len(users) != 1 {
-		t.Fatalf("want 1 user, got %d user(s)", len(users))
-	}
-	for _, user := range users {
-		if user.GetPassword() != "" {
-			t.Errorf("user %q has plaintext password", user.GetName())
+	wantHash := hex.EncodeToString(cipher.HashPassword([]byte("password1"), []byte("user1")))
+	for _, cfg := range []*pb.ServerConfig{returned, loaded} {
+		users := cfg.GetUsers()
+		if len(users) != 1 {
+			t.Fatalf("want 1 user, got %d user(s)", len(users))
 		}
-		if user.GetHashedPassword() == "" {
-			t.Errorf("user %q has no hashed password", user.GetName())
+		user := users[0]
+		if user.GetPassword() != "password1" {
+			t.Errorf("user %q password = %q, want %q", user.GetName(), user.GetPassword(), "password1")
+		}
+		if user.GetHashedPassword() != wantHash {
+			t.Errorf("user %q hashed password = %q, want %q", user.GetName(), user.GetHashedPassword(), wantHash)
 		}
 	}
 }

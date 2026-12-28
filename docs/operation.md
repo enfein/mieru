@@ -216,8 +216,6 @@ mieru apply config <client_config.json>
 |------|------|--------|
 | Config | `/etc/mita/server.conf.pb` | Protocol buffer (binary) |
 
-The server does **not** store plaintext passwords; only a checksum is kept.
-
 ### Client
 
 | OS | Config path | Example |

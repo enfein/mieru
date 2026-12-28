@@ -216,8 +216,6 @@ mieru apply config <client_config.json>
 |------|------|------|
 | 配置 | `/etc/mita/server.conf.pb` | Protocol buffer（二进制） |
 
-服务器**不**存储密码明文，仅保存校验码。
-
 ### 客户端
 
 | 操作系统 | 配置路径 | 示例 |

@@ -311,7 +311,7 @@ func StoreClientConfig(config *pb.ClientConfig) error {
 	}
 
 	for _, profile := range config.GetProfiles() {
-		profile.User = appctlcommon.HashUserPassword(profile.GetUser(), true)
+		profile.User = appctlcommon.HashUserPassword(profile.GetUser())
 	}
 
 	var b []byte

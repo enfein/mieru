@@ -549,7 +549,7 @@ func StoreServerConfig(config *pb.ServerConfig) error {
 	if config == nil {
 		return fmt.Errorf("ServerConfig is nil")
 	}
-	config.Users = appctlcommon.HashUserPasswords(config.GetUsers(), false)
+	config.Users = appctlcommon.HashUserPasswords(config.GetUsers())
 
 	fileName, fileType, err := serverConfigFilePath()
 	if err != nil {
