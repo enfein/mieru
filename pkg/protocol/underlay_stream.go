@@ -45,6 +45,10 @@ const (
 	maxTCPFragmentSleepMs  = 100
 )
 
+// streamReplayCache stores the signatures of received segments to
+// detect replay attacks. Only a server records and checks them: a client
+// never rejects a segment as a replay, and would hold millions of entries
+// during a fast download.
 var streamReplayCache = replay.NewCache(4*1024*1024, cipher.KeyRefreshInterval*3)
 
 type StreamUnderlay struct {
@@ -481,7 +485,7 @@ func (t *StreamUnderlay) readOneSegment() (*segment, error) {
 		metrics.UploadBytes.Add(int64(len(encryptedMeta)))
 	}
 	isNewSessionReplay := false
-	if streamReplayCache.IsDuplicate(encryptedMeta[:cipher.DefaultOverhead], replay.EmptyTag) {
+	if !t.isClient && streamReplayCache.IsDuplicate(encryptedMeta[:cipher.DefaultOverhead], replay.EmptyTag) {
 		if firstRead {
 			replay.NewSession.Add(1)
 			isNewSessionReplay = true
@@ -590,7 +594,7 @@ func (t *StreamUnderlay) readSessionSegment(ss *sessionStruct) (*segment, error)
 		} else {
 			metrics.UploadBytes.Add(int64(len(encryptedPayload)))
 		}
-		if streamReplayCache.IsDuplicate(encryptedPayload[:cipher.DefaultOverhead], replay.EmptyTag) {
+		if !t.isClient && streamReplayCache.IsDuplicate(encryptedPayload[:cipher.DefaultOverhead], replay.EmptyTag) {
 			replay.KnownSession.Add(1)
 		}
 		decryptedPayload, err = t.recv.Decrypt(encryptedPayload)
@@ -679,7 +683,7 @@ func (t *StreamUnderlay) readDataAckSegment(das *dataAckStruct) (*segment, error
 				return nil, stderror.WrapErrorWithType(err, stderror.PROTOCOL_ERROR)
 			}
 		}
-		if streamReplayCache.IsDuplicate(encryptedPayload[:cipher.DefaultOverhead], replay.EmptyTag) {
+		if !t.isClient && streamReplayCache.IsDuplicate(encryptedPayload[:cipher.DefaultOverhead], replay.EmptyTag) {
 			replay.KnownSession.Add(1)
 		}
 		decryptedPayload, err = t.recv.Decrypt(encryptedPayload)

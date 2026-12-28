@@ -41,6 +41,10 @@ const (
 	idleSessionTimeout = time.Minute
 )
 
+// packetReplayCache stores the signatures of received segments to
+// detect replay attacks. Only a server records and checks them: a client
+// never rejects a segment as a replay, and would hold millions of entries
+// during a fast download.
 var packetReplayCache = replay.NewCache(4*1024*1024, cipher.KeyRefreshInterval*3)
 
 type PacketUnderlay struct {
@@ -468,7 +472,7 @@ func (u *PacketUnderlay) readOneSegment() (*segment, net.Addr, error) {
 		// Read encrypted metadata.
 		encryptedMeta := b[:packetNonHeaderPosition]
 		isNewSessionReplay := false
-		if packetReplayCache.IsDuplicate(encryptedMeta[:cipher.DefaultOverhead], addr.String()) {
+		if !u.isClient && packetReplayCache.IsDuplicate(encryptedMeta[:cipher.DefaultOverhead], addr.String()) {
 			replay.NewSession.Add(1)
 			isNewSessionReplay = true
 		}
