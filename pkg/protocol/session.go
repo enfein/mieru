@@ -211,6 +211,9 @@ var (
 	// Session implements net.Conn interface.
 	_ net.Conn = (*Session)(nil)
 
+	// Session implements HandshakeTimeoutHandler interface.
+	_ common.HandshakeTimeoutHandler = (*Session)(nil)
+
 	// Session implements UserContext interface.
 	_ apicommon.UserContext = (*Session)(nil)
 )

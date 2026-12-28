@@ -23,6 +23,7 @@ import (
 	"net/netip"
 	"strings"
 
+	apicommon "github.com/enfein/mieru/v3/apis/common"
 	"github.com/enfein/mieru/v3/apis/constant"
 	"github.com/enfein/mieru/v3/apis/model"
 	"github.com/enfein/mieru/v3/pkg/appctl/appctlpb"
@@ -107,7 +108,7 @@ func (s *Server) rejectPrivateAndLoopbackIPAction(_ context.Context, in egress.I
 		// For user privacy, we only check some well-known local domain names.
 		// DNS names are case-insensitive and a trailing dot denotes the same
 		// absolute name, so normalize the name before matching.
-		domainName := strings.ToLower(strings.TrimSuffix(req.DstAddr.FQDN, "."))
+		domainName := apicommon.NormalizeDomainName(req.DstAddr.FQDN)
 		isWellKnownIPv4LocalDomainName := false
 		isWellKnownIPv6LocalDomainName := false
 		for _, d := range wellKnownIPv4LocalDomainNames {
@@ -236,12 +237,12 @@ func (s *Server) matchEgressRule(addr net.IP, domain string, rule *appctlpb.Egre
 		// Domain name based rule. DNS names are case-insensitive and a
 		// trailing dot denotes the same absolute name, so normalize both
 		// sides before matching.
-		domain = strings.ToLower(strings.TrimSuffix(domain, "."))
+		domain = apicommon.NormalizeDomainName(domain)
 		for _, d := range rule.GetDomainNames() {
 			if d == "*" {
 				return true
 			}
-			d = strings.ToLower(strings.TrimSuffix(d, "."))
+			d = apicommon.NormalizeDomainName(d)
 			if domain == d || strings.HasSuffix(domain, "."+d) {
 				return true
 			}
