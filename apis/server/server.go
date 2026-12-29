@@ -30,6 +30,7 @@ import (
 	"github.com/enfein/mieru/v3/pkg/common"
 	"github.com/enfein/mieru/v3/pkg/log"
 	"github.com/enfein/mieru/v3/pkg/protocol"
+	"google.golang.org/protobuf/proto"
 )
 
 // This package should not depends on github.com/enfein/mieru/v3/pkg/appctl,
@@ -73,7 +74,12 @@ func (ms *mieruServer) Store(config *ServerConfig) error {
 	if err := validateServerConfig(config.Config); err != nil {
 		return fmt.Errorf("%w: %v", ErrInvalidServerConfig, err)
 	}
-	ms.config = config
+	stored := *config
+	stored.Config = proto.Clone(config.Config).(*appctlpb.ServerConfig)
+	if stored.Config.ProtocolVersion == nil {
+		stored.Config.ProtocolVersion = appctlcommon.DefaultProtocolVersion().Enum()
+	}
+	ms.config = &stored
 	return nil
 }
 
@@ -156,6 +162,9 @@ func (ms *mieruServer) Accept() (net.Conn, *model.Request, error) {
 func validateServerConfig(config *appctlpb.ServerConfig) error {
 	if config == nil {
 		return fmt.Errorf("server config is nil")
+	}
+	if err := appctlcommon.ValidateProtocolVersion(config.ProtocolVersion); err != nil {
+		return err
 	}
 	if err := appctlcommon.ValidateServerListenIPAddress(config.GetListenIPAddress()); err != nil {
 		return err

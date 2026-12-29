@@ -538,6 +538,10 @@ func LoadServerConfig() (*pb.ServerConfig, error) {
 		return nil, fmt.Errorf("config file type is invalid")
 	}
 
+	if !proto.Equal(s, &pb.ServerConfig{}) && s.ProtocolVersion == nil {
+		s.ProtocolVersion = appctlcommon.DefaultProtocolVersion().Enum()
+	}
+
 	return s, nil
 }
 
@@ -548,6 +552,9 @@ func StoreServerConfig(config *pb.ServerConfig) error {
 
 	if config == nil {
 		return fmt.Errorf("ServerConfig is nil")
+	}
+	if !proto.Equal(config, &pb.ServerConfig{}) && config.ProtocolVersion == nil {
+		config.ProtocolVersion = appctlcommon.DefaultProtocolVersion().Enum()
 	}
 	config.Users = appctlcommon.HashUserPasswords(config.GetUsers())
 
@@ -585,6 +592,10 @@ func StoreServerConfig(config *pb.ServerConfig) error {
 // Users omitted from source are preserved. Other supplied fields replace their
 // destination values. The caller must validate the patch and merged config.
 func MergeServerConfig(dst, src *pb.ServerConfig) error {
+	protocolVersion := dst.ProtocolVersion
+	if src.ProtocolVersion != nil {
+		protocolVersion = src.ProtocolVersion
+	}
 	listenIPAddress := dst.ListenIPAddress
 	if src.ListenIPAddress != nil {
 		listenIPAddress = src.ListenIPAddress
@@ -654,6 +665,7 @@ func MergeServerConfig(dst, src *pb.ServerConfig) error {
 	}
 
 	proto.Reset(dst)
+	dst.ProtocolVersion = protocolVersion
 	dst.ListenIPAddress = listenIPAddress
 	dst.PortBindings = portBindings
 	dst.Users = mergedUsers
@@ -699,6 +711,7 @@ func DeleteServerUsers(names []string) error {
 // ValidateServerConfigPatch validates a patch of server config.
 //
 // A server config patch must satisfy:
+//   - if set, protocol version is valid
 //   - if set, listen IP address is valid and has no zone identifier
 //   - port bindings are valid
 //   - users are valid
@@ -720,6 +733,12 @@ func DeleteServerUsers(names []string) error {
 //   - if set, TCP idle timeout is valid, and it is not less than 1 minute
 //   - if set, traffic pattern is valid
 func ValidateServerConfigPatch(patch *pb.ServerConfig) error {
+	if patch == nil {
+		return nil
+	}
+	if err := appctlcommon.ValidateProtocolVersion(patch.ProtocolVersion); err != nil {
+		return err
+	}
 	if err := appctlcommon.ValidateServerListenIPAddress(patch.GetListenIPAddress()); err != nil {
 		return err
 	}

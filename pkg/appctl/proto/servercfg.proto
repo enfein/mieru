@@ -21,8 +21,12 @@ import "appctl/proto/base.proto";
 
 option go_package = "github.com/enfein/mieru/v3/pkg/appctl/appctlpb";
 
-// Proxy server configuration. The next field number is 10.
+// Proxy server configuration. The next field number is 11.
 message ServerConfig {
+    // Server protocol version. Must be the same as client protocol version.
+    // By default, this equals to the major version of proxy server.
+    optional ProtocolVersion protocolVersion = 10;
+
     // The IP address the server listens on.
     // If not set, the server listens on all interfaces.
     optional string listenIPAddress = 9;

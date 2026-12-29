@@ -21,6 +21,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/enfein/mieru/v3/pkg/appctl/appctlcommon"
 	pb "github.com/enfein/mieru/v3/pkg/appctl/appctlpb"
 	"github.com/enfein/mieru/v3/pkg/common"
 	"google.golang.org/protobuf/proto"
@@ -108,6 +109,25 @@ func TestClientApplyReject(t *testing.T) {
 				return c
 			}(),
 			wantErrString: "active profile is not found in the profile list",
+		},
+		{
+			name: "invalid_protocol_version_0",
+			config: func() *pb.ClientConfig {
+				c := validConfig()
+				c.Profiles[0].ProtocolVersion = pb.ProtocolVersion_PROTOCOL_VERSION_0.Enum()
+				return c
+			}(),
+			wantErrString: "protocol version PROTOCOL_VERSION_0 is invalid",
+		},
+		{
+			name: "invalid_protocol_version_unknown",
+			config: func() *pb.ClientConfig {
+				c := validConfig()
+				v := pb.ProtocolVersion(2)
+				c.Profiles[0].ProtocolVersion = &v
+				return c
+			}(),
+			wantErrString: "protocol version 2 is invalid",
 		},
 		{
 			name: "invalid_http_port",
@@ -386,6 +406,12 @@ func TestClientLoadConfigFromJSON(t *testing.T) {
 	if config.GetActiveProfile() != "default" {
 		t.Errorf("client config data is unexpected")
 	}
+	if len(config.GetProfiles()) != 1 {
+		t.Fatalf("got %d profiles, want 1", len(config.GetProfiles()))
+	}
+	if config.GetProfiles()[0].GetProtocolVersion() != appctlcommon.DefaultProtocolVersion() {
+		t.Errorf("protocol version = %v, want %v", config.GetProfiles()[0].GetProtocolVersion(), appctlcommon.DefaultProtocolVersion())
+	}
 
 	afterClientTest(t)
 }
@@ -482,6 +508,7 @@ func beforeClientTest(t *testing.T) {
 		t.Fatalf("failed to get system temporary directory for the test")
 	}
 	cachedClientConfigDir = dir
+	cachedClientConfigFilePath = ""
 	if err := deleteClientConfigFile(); err != nil {
 		t.Fatalf("failed to clean client config file before the test")
 	}

@@ -37,6 +37,7 @@ import (
 //
 // It validates:
 //   - profile name is not empty
+//   - if set, protocol version is valid
 //   - user name is not empty
 //   - user has either a password or a hashed password
 //   - user name length is not greater than 64 bytes
@@ -53,6 +54,9 @@ func ValidateClientConfigSingleProfile(profile *pb.ClientProfile) error {
 	name := profile.GetProfileName()
 	if name == "" {
 		return fmt.Errorf("profile name is not set")
+	}
+	if err := ValidateProtocolVersion(profile.ProtocolVersion); err != nil {
+		return err
 	}
 	user := profile.GetUser()
 	if user.GetName() == "" {

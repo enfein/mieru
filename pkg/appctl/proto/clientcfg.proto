@@ -54,9 +54,14 @@ message ClientConfig {
     repeated Auth socks5Authentication = 10;
 }
 
+// The next field number is 10.
 message ClientProfile {
     // Client profile name.
     optional string profileName = 1;
+
+    // Client protocol version. Must be the same as server protocol version.
+    // By default, this equals to the major version of proxy client.
+    optional ProtocolVersion protocolVersion = 9;
 
     // User information.
     optional User user = 2;

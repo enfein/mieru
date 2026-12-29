@@ -141,6 +141,25 @@ func TestServerApplyReject(t *testing.T) {
 		wantErrString string
 	}{
 		{
+			name: "invalid_protocol_version_0",
+			config: func() *pb.ServerConfig {
+				c := validConfig()
+				c.ProtocolVersion = pb.ProtocolVersion_PROTOCOL_VERSION_0.Enum()
+				return c
+			}(),
+			wantErrString: "protocol version PROTOCOL_VERSION_0 is invalid",
+		},
+		{
+			name: "invalid_protocol_version_unknown",
+			config: func() *pb.ServerConfig {
+				c := validConfig()
+				v := pb.ProtocolVersion(2)
+				c.ProtocolVersion = &v
+				return c
+			}(),
+			wantErrString: "protocol version 2 is invalid",
+		},
+		{
 			name: "invalid_metrics_logging_interval",
 			config: func() *pb.ServerConfig {
 				c := validConfig()

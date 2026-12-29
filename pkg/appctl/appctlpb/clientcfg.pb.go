@@ -272,10 +272,14 @@ func (x *ClientConfig) GetSocks5Authentication() []*Auth {
 	return nil
 }
 
+// The next field number is 10.
 type ClientProfile struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Client profile name.
 	ProfileName *string `protobuf:"bytes,1,opt,name=profileName,proto3,oneof" json:"profileName,omitempty"`
+	// Client protocol version. Must be the same as server protocol version.
+	// By default, this equals to the major version of proxy client.
+	ProtocolVersion *ProtocolVersion `protobuf:"varint,9,opt,name=protocolVersion,proto3,enum=mieru.appctl.ProtocolVersion,oneof" json:"protocolVersion,omitempty"`
 	// User information.
 	User *User `protobuf:"bytes,2,opt,name=user,proto3,oneof" json:"user,omitempty"`
 	// A list of servers to connect.
@@ -330,6 +334,13 @@ func (x *ClientProfile) GetProfileName() string {
 		return *x.ProfileName
 	}
 	return ""
+}
+
+func (x *ClientProfile) GetProtocolVersion() ProtocolVersion {
+	if x != nil && x.ProtocolVersion != nil {
+		return *x.ProtocolVersion
+	}
+	return ProtocolVersion_PROTOCOL_VERSION_0
 }
 
 func (x *ClientProfile) GetUser() *User {
@@ -656,17 +667,19 @@ const file_appctl_proto_clientcfg_proto_rawDesc = "" +
 	"\r_loggingLevelB\x12\n" +
 	"\x10_socks5ListenLANB\x10\n" +
 	"\x0e_httpProxyPortB\x15\n" +
-	"\x13_httpProxyListenLAN\"\xab\x04\n" +
+	"\x13_httpProxyListenLAN\"\x8d\x05\n" +
 	"\rClientProfile\x12%\n" +
-	"\vprofileName\x18\x01 \x01(\tH\x00R\vprofileName\x88\x01\x01\x12+\n" +
-	"\x04user\x18\x02 \x01(\v2\x12.mieru.appctl.UserH\x01R\x04user\x88\x01\x01\x126\n" +
+	"\vprofileName\x18\x01 \x01(\tH\x00R\vprofileName\x88\x01\x01\x12L\n" +
+	"\x0fprotocolVersion\x18\t \x01(\x0e2\x1d.mieru.appctl.ProtocolVersionH\x01R\x0fprotocolVersion\x88\x01\x01\x12+\n" +
+	"\x04user\x18\x02 \x01(\v2\x12.mieru.appctl.UserH\x02R\x04user\x88\x01\x01\x126\n" +
 	"\aservers\x18\x03 \x03(\v2\x1c.mieru.appctl.ServerEndpointR\aservers\x12\x15\n" +
-	"\x03mtu\x18\x04 \x01(\x05H\x02R\x03mtu\x88\x01\x01\x12I\n" +
-	"\fmultiplexing\x18\x05 \x01(\v2 .mieru.appctl.MultiplexingConfigH\x03R\fmultiplexing\x88\x01\x01\x12F\n" +
-	"\rhandshakeMode\x18\x06 \x01(\x0e2\x1b.mieru.appctl.HandshakeModeH\x04R\rhandshakeMode\x88\x01\x01\x12I\n" +
-	"\x0etrafficPattern\x18\a \x01(\v2\x1c.mieru.appctl.TrafficPatternH\x05R\x0etrafficPattern\x88\x01\x01\x127\n" +
-	"\x06dialer\x18\b \x01(\v2\x1a.mieru.appctl.ClientDialerH\x06R\x06dialer\x88\x01\x01B\x0e\n" +
-	"\f_profileNameB\a\n" +
+	"\x03mtu\x18\x04 \x01(\x05H\x03R\x03mtu\x88\x01\x01\x12I\n" +
+	"\fmultiplexing\x18\x05 \x01(\v2 .mieru.appctl.MultiplexingConfigH\x04R\fmultiplexing\x88\x01\x01\x12F\n" +
+	"\rhandshakeMode\x18\x06 \x01(\x0e2\x1b.mieru.appctl.HandshakeModeH\x05R\rhandshakeMode\x88\x01\x01\x12I\n" +
+	"\x0etrafficPattern\x18\a \x01(\v2\x1c.mieru.appctl.TrafficPatternH\x06R\x0etrafficPattern\x88\x01\x01\x127\n" +
+	"\x06dialer\x18\b \x01(\v2\x1a.mieru.appctl.ClientDialerH\aR\x06dialer\x88\x01\x01B\x0e\n" +
+	"\f_profileNameB\x12\n" +
+	"\x10_protocolVersionB\a\n" +
 	"\x05_userB\x06\n" +
 	"\x04_mtuB\x0f\n" +
 	"\r_multiplexingB\x10\n" +
@@ -737,31 +750,33 @@ var file_appctl_proto_clientcfg_proto_goTypes = []any{
 	(*ClientAdvancedSettings)(nil), // 7: mieru.appctl.ClientAdvancedSettings
 	(LoggingLevel)(0),              // 8: mieru.appctl.LoggingLevel
 	(*Auth)(nil),                   // 9: mieru.appctl.Auth
-	(*User)(nil),                   // 10: mieru.appctl.User
-	(*TrafficPattern)(nil),         // 11: mieru.appctl.TrafficPattern
-	(ProxyProtocol)(0),             // 12: mieru.appctl.ProxyProtocol
-	(*PortBinding)(nil),            // 13: mieru.appctl.PortBinding
+	(ProtocolVersion)(0),           // 10: mieru.appctl.ProtocolVersion
+	(*User)(nil),                   // 11: mieru.appctl.User
+	(*TrafficPattern)(nil),         // 12: mieru.appctl.TrafficPattern
+	(ProxyProtocol)(0),             // 13: mieru.appctl.ProxyProtocol
+	(*PortBinding)(nil),            // 14: mieru.appctl.PortBinding
 }
 var file_appctl_proto_clientcfg_proto_depIdxs = []int32{
 	3,  // 0: mieru.appctl.ClientConfig.profiles:type_name -> mieru.appctl.ClientProfile
 	7,  // 1: mieru.appctl.ClientConfig.advancedSettings:type_name -> mieru.appctl.ClientAdvancedSettings
 	8,  // 2: mieru.appctl.ClientConfig.loggingLevel:type_name -> mieru.appctl.LoggingLevel
 	9,  // 3: mieru.appctl.ClientConfig.socks5Authentication:type_name -> mieru.appctl.Auth
-	10, // 4: mieru.appctl.ClientProfile.user:type_name -> mieru.appctl.User
-	5,  // 5: mieru.appctl.ClientProfile.servers:type_name -> mieru.appctl.ServerEndpoint
-	6,  // 6: mieru.appctl.ClientProfile.multiplexing:type_name -> mieru.appctl.MultiplexingConfig
-	1,  // 7: mieru.appctl.ClientProfile.handshakeMode:type_name -> mieru.appctl.HandshakeMode
-	11, // 8: mieru.appctl.ClientProfile.trafficPattern:type_name -> mieru.appctl.TrafficPattern
-	4,  // 9: mieru.appctl.ClientProfile.dialer:type_name -> mieru.appctl.ClientDialer
-	12, // 10: mieru.appctl.ClientDialer.protocol:type_name -> mieru.appctl.ProxyProtocol
-	9,  // 11: mieru.appctl.ClientDialer.socks5Authentication:type_name -> mieru.appctl.Auth
-	13, // 12: mieru.appctl.ServerEndpoint.portBindings:type_name -> mieru.appctl.PortBinding
-	0,  // 13: mieru.appctl.MultiplexingConfig.level:type_name -> mieru.appctl.MultiplexingLevel
-	14, // [14:14] is the sub-list for method output_type
-	14, // [14:14] is the sub-list for method input_type
-	14, // [14:14] is the sub-list for extension type_name
-	14, // [14:14] is the sub-list for extension extendee
-	0,  // [0:14] is the sub-list for field type_name
+	10, // 4: mieru.appctl.ClientProfile.protocolVersion:type_name -> mieru.appctl.ProtocolVersion
+	11, // 5: mieru.appctl.ClientProfile.user:type_name -> mieru.appctl.User
+	5,  // 6: mieru.appctl.ClientProfile.servers:type_name -> mieru.appctl.ServerEndpoint
+	6,  // 7: mieru.appctl.ClientProfile.multiplexing:type_name -> mieru.appctl.MultiplexingConfig
+	1,  // 8: mieru.appctl.ClientProfile.handshakeMode:type_name -> mieru.appctl.HandshakeMode
+	12, // 9: mieru.appctl.ClientProfile.trafficPattern:type_name -> mieru.appctl.TrafficPattern
+	4,  // 10: mieru.appctl.ClientProfile.dialer:type_name -> mieru.appctl.ClientDialer
+	13, // 11: mieru.appctl.ClientDialer.protocol:type_name -> mieru.appctl.ProxyProtocol
+	9,  // 12: mieru.appctl.ClientDialer.socks5Authentication:type_name -> mieru.appctl.Auth
+	14, // 13: mieru.appctl.ServerEndpoint.portBindings:type_name -> mieru.appctl.PortBinding
+	0,  // 14: mieru.appctl.MultiplexingConfig.level:type_name -> mieru.appctl.MultiplexingLevel
+	15, // [15:15] is the sub-list for method output_type
+	15, // [15:15] is the sub-list for method input_type
+	15, // [15:15] is the sub-list for extension type_name
+	15, // [15:15] is the sub-list for extension extendee
+	0,  // [0:15] is the sub-list for field type_name
 }
 
 func init() { file_appctl_proto_clientcfg_proto_init() }

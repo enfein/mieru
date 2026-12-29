@@ -99,6 +99,55 @@ func (AppStatus) EnumDescriptor() ([]byte, []int) {
 	return file_appctl_proto_base_proto_rawDescGZIP(), []int{0}
 }
 
+type ProtocolVersion int32
+
+const (
+	ProtocolVersion_PROTOCOL_VERSION_0 ProtocolVersion = 0
+	ProtocolVersion_PROTOCOL_VERSION_3 ProtocolVersion = 3
+	ProtocolVersion_PROTOCOL_VERSION_4 ProtocolVersion = 4
+)
+
+// Enum value maps for ProtocolVersion.
+var (
+	ProtocolVersion_name = map[int32]string{
+		0: "PROTOCOL_VERSION_0",
+		3: "PROTOCOL_VERSION_3",
+		4: "PROTOCOL_VERSION_4",
+	}
+	ProtocolVersion_value = map[string]int32{
+		"PROTOCOL_VERSION_0": 0,
+		"PROTOCOL_VERSION_3": 3,
+		"PROTOCOL_VERSION_4": 4,
+	}
+)
+
+func (x ProtocolVersion) Enum() *ProtocolVersion {
+	p := new(ProtocolVersion)
+	*p = x
+	return p
+}
+
+func (x ProtocolVersion) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (ProtocolVersion) Descriptor() protoreflect.EnumDescriptor {
+	return file_appctl_proto_base_proto_enumTypes[1].Descriptor()
+}
+
+func (ProtocolVersion) Type() protoreflect.EnumType {
+	return &file_appctl_proto_base_proto_enumTypes[1]
+}
+
+func (x ProtocolVersion) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use ProtocolVersion.Descriptor instead.
+func (ProtocolVersion) EnumDescriptor() ([]byte, []int) {
+	return file_appctl_proto_base_proto_rawDescGZIP(), []int{1}
+}
+
 type LoggingLevel int32
 
 const (
@@ -144,11 +193,11 @@ func (x LoggingLevel) String() string {
 }
 
 func (LoggingLevel) Descriptor() protoreflect.EnumDescriptor {
-	return file_appctl_proto_base_proto_enumTypes[1].Descriptor()
+	return file_appctl_proto_base_proto_enumTypes[2].Descriptor()
 }
 
 func (LoggingLevel) Type() protoreflect.EnumType {
-	return &file_appctl_proto_base_proto_enumTypes[1]
+	return &file_appctl_proto_base_proto_enumTypes[2]
 }
 
 func (x LoggingLevel) Number() protoreflect.EnumNumber {
@@ -157,7 +206,7 @@ func (x LoggingLevel) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use LoggingLevel.Descriptor instead.
 func (LoggingLevel) EnumDescriptor() ([]byte, []int) {
-	return file_appctl_proto_base_proto_rawDescGZIP(), []int{1}
+	return file_appctl_proto_base_proto_rawDescGZIP(), []int{2}
 }
 
 type DualStack int32
@@ -199,11 +248,11 @@ func (x DualStack) String() string {
 }
 
 func (DualStack) Descriptor() protoreflect.EnumDescriptor {
-	return file_appctl_proto_base_proto_enumTypes[2].Descriptor()
+	return file_appctl_proto_base_proto_enumTypes[3].Descriptor()
 }
 
 func (DualStack) Type() protoreflect.EnumType {
-	return &file_appctl_proto_base_proto_enumTypes[2]
+	return &file_appctl_proto_base_proto_enumTypes[3]
 }
 
 func (x DualStack) Number() protoreflect.EnumNumber {
@@ -212,7 +261,7 @@ func (x DualStack) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use DualStack.Descriptor instead.
 func (DualStack) EnumDescriptor() ([]byte, []int) {
-	return file_appctl_proto_base_proto_rawDescGZIP(), []int{2}
+	return file_appctl_proto_base_proto_rawDescGZIP(), []int{3}
 }
 
 type TransportProtocol int32
@@ -248,11 +297,11 @@ func (x TransportProtocol) String() string {
 }
 
 func (TransportProtocol) Descriptor() protoreflect.EnumDescriptor {
-	return file_appctl_proto_base_proto_enumTypes[3].Descriptor()
+	return file_appctl_proto_base_proto_enumTypes[4].Descriptor()
 }
 
 func (TransportProtocol) Type() protoreflect.EnumType {
-	return &file_appctl_proto_base_proto_enumTypes[3]
+	return &file_appctl_proto_base_proto_enumTypes[4]
 }
 
 func (x TransportProtocol) Number() protoreflect.EnumNumber {
@@ -261,7 +310,7 @@ func (x TransportProtocol) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use TransportProtocol.Descriptor instead.
 func (TransportProtocol) EnumDescriptor() ([]byte, []int) {
-	return file_appctl_proto_base_proto_rawDescGZIP(), []int{3}
+	return file_appctl_proto_base_proto_rawDescGZIP(), []int{4}
 }
 
 type ProxyProtocol int32
@@ -294,11 +343,11 @@ func (x ProxyProtocol) String() string {
 }
 
 func (ProxyProtocol) Descriptor() protoreflect.EnumDescriptor {
-	return file_appctl_proto_base_proto_enumTypes[4].Descriptor()
+	return file_appctl_proto_base_proto_enumTypes[5].Descriptor()
 }
 
 func (ProxyProtocol) Type() protoreflect.EnumType {
-	return &file_appctl_proto_base_proto_enumTypes[4]
+	return &file_appctl_proto_base_proto_enumTypes[5]
 }
 
 func (x ProxyProtocol) Number() protoreflect.EnumNumber {
@@ -307,7 +356,7 @@ func (x ProxyProtocol) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use ProxyProtocol.Descriptor instead.
 func (ProxyProtocol) EnumDescriptor() ([]byte, []int) {
-	return file_appctl_proto_base_proto_rawDescGZIP(), []int{4}
+	return file_appctl_proto_base_proto_rawDescGZIP(), []int{5}
 }
 
 type TCPFragmentTarget int32
@@ -342,11 +391,11 @@ func (x TCPFragmentTarget) String() string {
 }
 
 func (TCPFragmentTarget) Descriptor() protoreflect.EnumDescriptor {
-	return file_appctl_proto_base_proto_enumTypes[5].Descriptor()
+	return file_appctl_proto_base_proto_enumTypes[6].Descriptor()
 }
 
 func (TCPFragmentTarget) Type() protoreflect.EnumType {
-	return &file_appctl_proto_base_proto_enumTypes[5]
+	return &file_appctl_proto_base_proto_enumTypes[6]
 }
 
 func (x TCPFragmentTarget) Number() protoreflect.EnumNumber {
@@ -355,7 +404,7 @@ func (x TCPFragmentTarget) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use TCPFragmentTarget.Descriptor instead.
 func (TCPFragmentTarget) EnumDescriptor() ([]byte, []int) {
-	return file_appctl_proto_base_proto_rawDescGZIP(), []int{5}
+	return file_appctl_proto_base_proto_rawDescGZIP(), []int{6}
 }
 
 type NonceType int32
@@ -400,11 +449,11 @@ func (x NonceType) String() string {
 }
 
 func (NonceType) Descriptor() protoreflect.EnumDescriptor {
-	return file_appctl_proto_base_proto_enumTypes[6].Descriptor()
+	return file_appctl_proto_base_proto_enumTypes[7].Descriptor()
 }
 
 func (NonceType) Type() protoreflect.EnumType {
-	return &file_appctl_proto_base_proto_enumTypes[6]
+	return &file_appctl_proto_base_proto_enumTypes[7]
 }
 
 func (x NonceType) Number() protoreflect.EnumNumber {
@@ -413,7 +462,7 @@ func (x NonceType) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use NonceType.Descriptor instead.
 func (NonceType) EnumDescriptor() ([]byte, []int) {
-	return file_appctl_proto_base_proto_rawDescGZIP(), []int{6}
+	return file_appctl_proto_base_proto_rawDescGZIP(), []int{7}
 }
 
 type LowEntropyMode int32
@@ -464,11 +513,11 @@ func (x LowEntropyMode) String() string {
 }
 
 func (LowEntropyMode) Descriptor() protoreflect.EnumDescriptor {
-	return file_appctl_proto_base_proto_enumTypes[7].Descriptor()
+	return file_appctl_proto_base_proto_enumTypes[8].Descriptor()
 }
 
 func (LowEntropyMode) Type() protoreflect.EnumType {
-	return &file_appctl_proto_base_proto_enumTypes[7]
+	return &file_appctl_proto_base_proto_enumTypes[8]
 }
 
 func (x LowEntropyMode) Number() protoreflect.EnumNumber {
@@ -477,7 +526,7 @@ func (x LowEntropyMode) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use LowEntropyMode.Descriptor instead.
 func (LowEntropyMode) EnumDescriptor() ([]byte, []int) {
-	return file_appctl_proto_base_proto_rawDescGZIP(), []int{7}
+	return file_appctl_proto_base_proto_rawDescGZIP(), []int{8}
 }
 
 type LowEntropyMaskRotation int32
@@ -602,11 +651,11 @@ func (x LowEntropyMaskRotation) String() string {
 }
 
 func (LowEntropyMaskRotation) Descriptor() protoreflect.EnumDescriptor {
-	return file_appctl_proto_base_proto_enumTypes[8].Descriptor()
+	return file_appctl_proto_base_proto_enumTypes[9].Descriptor()
 }
 
 func (LowEntropyMaskRotation) Type() protoreflect.EnumType {
-	return &file_appctl_proto_base_proto_enumTypes[8]
+	return &file_appctl_proto_base_proto_enumTypes[9]
 }
 
 func (x LowEntropyMaskRotation) Number() protoreflect.EnumNumber {
@@ -615,7 +664,7 @@ func (x LowEntropyMaskRotation) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use LowEntropyMaskRotation.Descriptor instead.
 func (LowEntropyMaskRotation) EnumDescriptor() ([]byte, []int) {
-	return file_appctl_proto_base_proto_rawDescGZIP(), []int{8}
+	return file_appctl_proto_base_proto_rawDescGZIP(), []int{9}
 }
 
 type AppStatusMsg struct {
@@ -1428,7 +1477,11 @@ const file_appctl_proto_base_proto_rawDesc = "" +
 	"\bSTARTING\x10\x02\x12\v\n" +
 	"\aRUNNING\x10\x03\x12\f\n" +
 	"\bSTOPPING\x10\x04\x12\v\n" +
-	"\aSTOPPED\x10\x05*[\n" +
+	"\aSTOPPED\x10\x05*Y\n" +
+	"\x0fProtocolVersion\x12\x16\n" +
+	"\x12PROTOCOL_VERSION_0\x10\x00\x12\x16\n" +
+	"\x12PROTOCOL_VERSION_3\x10\x03\x12\x16\n" +
+	"\x12PROTOCOL_VERSION_4\x10\x04*[\n" +
 	"\fLoggingLevel\x12\v\n" +
 	"\aDEFAULT\x10\x00\x12\t\n" +
 	"\x05FATAL\x10\x01\x12\t\n" +
@@ -1510,41 +1563,42 @@ func file_appctl_proto_base_proto_rawDescGZIP() []byte {
 	return file_appctl_proto_base_proto_rawDescData
 }
 
-var file_appctl_proto_base_proto_enumTypes = make([]protoimpl.EnumInfo, 9)
+var file_appctl_proto_base_proto_enumTypes = make([]protoimpl.EnumInfo, 10)
 var file_appctl_proto_base_proto_msgTypes = make([]protoimpl.MessageInfo, 10)
 var file_appctl_proto_base_proto_goTypes = []any{
 	(AppStatus)(0),              // 0: mieru.appctl.AppStatus
-	(LoggingLevel)(0),           // 1: mieru.appctl.LoggingLevel
-	(DualStack)(0),              // 2: mieru.appctl.DualStack
-	(TransportProtocol)(0),      // 3: mieru.appctl.TransportProtocol
-	(ProxyProtocol)(0),          // 4: mieru.appctl.ProxyProtocol
-	(TCPFragmentTarget)(0),      // 5: mieru.appctl.TCPFragmentTarget
-	(NonceType)(0),              // 6: mieru.appctl.NonceType
-	(LowEntropyMode)(0),         // 7: mieru.appctl.LowEntropyMode
-	(LowEntropyMaskRotation)(0), // 8: mieru.appctl.LowEntropyMaskRotation
-	(*AppStatusMsg)(nil),        // 9: mieru.appctl.AppStatusMsg
-	(*PortBinding)(nil),         // 10: mieru.appctl.PortBinding
-	(*User)(nil),                // 11: mieru.appctl.User
-	(*Quota)(nil),               // 12: mieru.appctl.Quota
-	(*Auth)(nil),                // 13: mieru.appctl.Auth
-	(*TrafficPattern)(nil),      // 14: mieru.appctl.TrafficPattern
-	(*TCPFragment)(nil),         // 15: mieru.appctl.TCPFragment
-	(*NoncePattern)(nil),        // 16: mieru.appctl.NoncePattern
-	(*PaddingPattern)(nil),      // 17: mieru.appctl.PaddingPattern
-	(*LowEntropyPattern)(nil),   // 18: mieru.appctl.LowEntropyPattern
+	(ProtocolVersion)(0),        // 1: mieru.appctl.ProtocolVersion
+	(LoggingLevel)(0),           // 2: mieru.appctl.LoggingLevel
+	(DualStack)(0),              // 3: mieru.appctl.DualStack
+	(TransportProtocol)(0),      // 4: mieru.appctl.TransportProtocol
+	(ProxyProtocol)(0),          // 5: mieru.appctl.ProxyProtocol
+	(TCPFragmentTarget)(0),      // 6: mieru.appctl.TCPFragmentTarget
+	(NonceType)(0),              // 7: mieru.appctl.NonceType
+	(LowEntropyMode)(0),         // 8: mieru.appctl.LowEntropyMode
+	(LowEntropyMaskRotation)(0), // 9: mieru.appctl.LowEntropyMaskRotation
+	(*AppStatusMsg)(nil),        // 10: mieru.appctl.AppStatusMsg
+	(*PortBinding)(nil),         // 11: mieru.appctl.PortBinding
+	(*User)(nil),                // 12: mieru.appctl.User
+	(*Quota)(nil),               // 13: mieru.appctl.Quota
+	(*Auth)(nil),                // 14: mieru.appctl.Auth
+	(*TrafficPattern)(nil),      // 15: mieru.appctl.TrafficPattern
+	(*TCPFragment)(nil),         // 16: mieru.appctl.TCPFragment
+	(*NoncePattern)(nil),        // 17: mieru.appctl.NoncePattern
+	(*PaddingPattern)(nil),      // 18: mieru.appctl.PaddingPattern
+	(*LowEntropyPattern)(nil),   // 19: mieru.appctl.LowEntropyPattern
 }
 var file_appctl_proto_base_proto_depIdxs = []int32{
 	0,  // 0: mieru.appctl.AppStatusMsg.status:type_name -> mieru.appctl.AppStatus
-	3,  // 1: mieru.appctl.PortBinding.protocol:type_name -> mieru.appctl.TransportProtocol
-	12, // 2: mieru.appctl.User.quotas:type_name -> mieru.appctl.Quota
-	15, // 3: mieru.appctl.TrafficPattern.tcpFragment:type_name -> mieru.appctl.TCPFragment
-	16, // 4: mieru.appctl.TrafficPattern.nonce:type_name -> mieru.appctl.NoncePattern
-	17, // 5: mieru.appctl.TrafficPattern.padding:type_name -> mieru.appctl.PaddingPattern
-	18, // 6: mieru.appctl.TrafficPattern.lowEntropy:type_name -> mieru.appctl.LowEntropyPattern
-	5,  // 7: mieru.appctl.TCPFragment.target:type_name -> mieru.appctl.TCPFragmentTarget
-	6,  // 8: mieru.appctl.NoncePattern.type:type_name -> mieru.appctl.NonceType
-	7,  // 9: mieru.appctl.LowEntropyPattern.mode:type_name -> mieru.appctl.LowEntropyMode
-	8,  // 10: mieru.appctl.LowEntropyPattern.maskRotation:type_name -> mieru.appctl.LowEntropyMaskRotation
+	4,  // 1: mieru.appctl.PortBinding.protocol:type_name -> mieru.appctl.TransportProtocol
+	13, // 2: mieru.appctl.User.quotas:type_name -> mieru.appctl.Quota
+	16, // 3: mieru.appctl.TrafficPattern.tcpFragment:type_name -> mieru.appctl.TCPFragment
+	17, // 4: mieru.appctl.TrafficPattern.nonce:type_name -> mieru.appctl.NoncePattern
+	18, // 5: mieru.appctl.TrafficPattern.padding:type_name -> mieru.appctl.PaddingPattern
+	19, // 6: mieru.appctl.TrafficPattern.lowEntropy:type_name -> mieru.appctl.LowEntropyPattern
+	6,  // 7: mieru.appctl.TCPFragment.target:type_name -> mieru.appctl.TCPFragmentTarget
+	7,  // 8: mieru.appctl.NoncePattern.type:type_name -> mieru.appctl.NonceType
+	8,  // 9: mieru.appctl.LowEntropyPattern.mode:type_name -> mieru.appctl.LowEntropyMode
+	9,  // 10: mieru.appctl.LowEntropyPattern.maskRotation:type_name -> mieru.appctl.LowEntropyMaskRotation
 	11, // [11:11] is the sub-list for method output_type
 	11, // [11:11] is the sub-list for method input_type
 	11, // [11:11] is the sub-list for extension type_name
@@ -1572,7 +1626,7 @@ func file_appctl_proto_base_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_appctl_proto_base_proto_rawDesc), len(file_appctl_proto_base_proto_rawDesc)),
-			NumEnums:      9,
+			NumEnums:      10,
 			NumMessages:   10,
 			NumExtensions: 0,
 			NumServices:   0,

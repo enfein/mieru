@@ -4,19 +4,19 @@ Go module for the `mieru` proxy client and `mita` proxy server. Entrypoints are 
 
 ## Dependency Layers
 
-Dependencies flow downward only. Lower layers must not import `cmd/` or `pkg/cli`.
+Dependencies flow downward only. Lower layers must not import `cmd/`, `pkg/cli`, or top-level API entrypoints (`apis/client`, `apis/server`, `apis/log`, `apis/internal`).
 
 1. CLI: `cmd/mieru`, `cmd/mita`, `pkg/cli`.
-2. Public API: `apis/client`, `apis/server`, plus shared `apis/common`, `apis/model`, `apis/constant`, `apis/log`, `apis/trafficpattern`. `apis/internal` is API-private.
+2. Public API entrypoints: `apis/client`, `apis/server`, `apis/log`, and API-private `apis/internal`.
 3. Control and config: `pkg/appctl` (app status, config files, URL import/export, gRPC management). `pkg/appctl/appctlcommon` holds helpers that `apis/` can use without importing the gRPC-dependent `pkg/appctl`.
-4. Runtime: `pkg/protocol` (mux/session transport; `serveruser` handles server-user auth), `pkg/socks5`, `pkg/cipher`, `pkg/replay`, `pkg/congestion`, `pkg/sockopts`, `pkg/egress`.
-5. Support utilities: `pkg/common`, `pkg/log`, `pkg/stderror`, `pkg/metrics`, `internal/bufpool`, and other small helper packages.
+4. Runtime: `pkg/protocol` (mux/session transport; `serveruser` handles server-user auth), `pkg/socks5`, `pkg/cipher`, `pkg/replay`, `pkg/congestion`, `pkg/egress`.
+5. Shared foundation: shared public API packages (`apis/common`, `apis/model`, `apis/constant`, `apis/trafficpattern`) used by both `apis/` and `pkg/` for code sharing, protobuf types (`pkg/appctl/appctlpb`), and support utilities (`pkg/common`, `pkg/log`, `pkg/stderror`, `pkg/metrics`, `pkg/sockopts`, `internal/bufpool`, and other small helper packages).
 
 ## Compatibility Requirements
 
-- Existing protocol and wire format must not change.
+- Existing protocol and wire format must not change under the same protocol version.
 - Exported elements in `apis/` must not change unless absolutely necessary.
-- Exported elements in `pkg/` may change, provided protocol and wire format remain unchanged.
+- Exported elements in `pkg/` may change if needed.
 
 ## Generated Code
 

@@ -42,6 +42,12 @@ enum AppStatus {
     STOPPED = 5;
 }
 
+enum ProtocolVersion {
+    PROTOCOL_VERSION_0 = 0;
+    PROTOCOL_VERSION_3 = 3;
+    PROTOCOL_VERSION_4 = 4;
+}
+
 enum LoggingLevel {
     DEFAULT = 0;
     FATAL = 1;

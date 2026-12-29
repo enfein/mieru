@@ -30,6 +30,7 @@ import (
 	"github.com/enfein/mieru/v3/pkg/appctl/appctlpb"
 	"github.com/enfein/mieru/v3/pkg/log"
 	"github.com/enfein/mieru/v3/pkg/protocol"
+	"google.golang.org/protobuf/proto"
 )
 
 // This package should not depends on github.com/enfein/mieru/v3/pkg/appctl,
@@ -82,7 +83,12 @@ func (mc *mieruClient) Store(config *ClientConfig) error {
 	if err := appctlcommon.ValidateClientConfigSingleProfile(config.Profile); err != nil {
 		return fmt.Errorf("%w: %s", ErrInvalidClientConfig, err.Error())
 	}
-	mc.config = config
+	stored := *config
+	stored.Profile = proto.Clone(config.Profile).(*appctlpb.ClientProfile)
+	if stored.Profile.ProtocolVersion == nil {
+		stored.Profile.ProtocolVersion = appctlcommon.DefaultProtocolVersion().Enum()
+	}
+	mc.config = &stored
 	return nil
 }
 

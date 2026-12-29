@@ -294,6 +294,12 @@ func LoadClientConfig() (*pb.ClientConfig, error) {
 		return nil, fmt.Errorf("config file type is invalid")
 	}
 
+	for _, profile := range c.GetProfiles() {
+		if profile.ProtocolVersion == nil {
+			profile.ProtocolVersion = appctlcommon.DefaultProtocolVersion().Enum()
+		}
+	}
+
 	return c, nil
 }
 
@@ -311,6 +317,9 @@ func StoreClientConfig(config *pb.ClientConfig) error {
 	}
 
 	for _, profile := range config.GetProfiles() {
+		if profile.ProtocolVersion == nil {
+			profile.ProtocolVersion = appctlcommon.DefaultProtocolVersion().Enum()
+		}
 		profile.User = appctlcommon.HashUserPassword(profile.GetUser())
 	}
 
