@@ -482,6 +482,9 @@ const (
 	// Deprecated because this can't pass GFW.
 	// It is now equivalent to LOW_ENTROPY_MODE_48.
 	LowEntropyMode_LOW_ENTROPY_MODE_56 LowEntropyMode = 4
+	// Printable ASCII framing (Base64 with CRLF line breaks).
+	// This is not supported by PROTOCOL_VERSION_3.
+	LowEntropyMode_LOW_ENTROPY_MODE_ASCII LowEntropyMode = 5
 )
 
 // Enum value maps for LowEntropyMode.
@@ -492,13 +495,15 @@ var (
 		2: "LOW_ENTROPY_MODE_40",
 		3: "LOW_ENTROPY_MODE_48",
 		4: "LOW_ENTROPY_MODE_56",
+		5: "LOW_ENTROPY_MODE_ASCII",
 	}
 	LowEntropyMode_value = map[string]int32{
-		"LOW_ENTROPY_MODE_OFF": 0,
-		"LOW_ENTROPY_MODE_32":  1,
-		"LOW_ENTROPY_MODE_40":  2,
-		"LOW_ENTROPY_MODE_48":  3,
-		"LOW_ENTROPY_MODE_56":  4,
+		"LOW_ENTROPY_MODE_OFF":   0,
+		"LOW_ENTROPY_MODE_32":    1,
+		"LOW_ENTROPY_MODE_40":    2,
+		"LOW_ENTROPY_MODE_48":    3,
+		"LOW_ENTROPY_MODE_56":    4,
+		"LOW_ENTROPY_MODE_ASCII": 5,
 	}
 )
 
@@ -1510,13 +1515,14 @@ const file_appctl_proto_base_proto_rawDesc = "" +
 	"\x11NONCE_TYPE_RANDOM\x10\x00\x12\x18\n" +
 	"\x14NONCE_TYPE_PRINTABLE\x10\x01\x12\x1f\n" +
 	"\x1bNONCE_TYPE_PRINTABLE_SUBSET\x10\x02\x12\x14\n" +
-	"\x10NONCE_TYPE_FIXED\x10\x03*\x8e\x01\n" +
+	"\x10NONCE_TYPE_FIXED\x10\x03*\xaa\x01\n" +
 	"\x0eLowEntropyMode\x12\x18\n" +
 	"\x14LOW_ENTROPY_MODE_OFF\x10\x00\x12\x17\n" +
 	"\x13LOW_ENTROPY_MODE_32\x10\x01\x12\x17\n" +
 	"\x13LOW_ENTROPY_MODE_40\x10\x02\x12\x17\n" +
 	"\x13LOW_ENTROPY_MODE_48\x10\x03\x12\x17\n" +
-	"\x13LOW_ENTROPY_MODE_56\x10\x04*\x95\t\n" +
+	"\x13LOW_ENTROPY_MODE_56\x10\x04\x12\x1a\n" +
+	"\x16LOW_ENTROPY_MODE_ASCII\x10\x05*\x95\t\n" +
 	"\x16LowEntropyMaskRotation\x12 \n" +
 	"\x1cLOW_ENTROPY_MASK_NO_ROTATION\x10\x00\x12#\n" +
 	"\x1fLOW_ENTROPY_MASK_ROTATE_RIGHT_1\x10\x01\x12#\n" +

@@ -290,6 +290,10 @@ enum LowEntropyMode {
     // Deprecated because this can't pass GFW.
     // It is now equivalent to LOW_ENTROPY_MODE_48.
     LOW_ENTROPY_MODE_56 = 4;
+
+    // Printable ASCII framing (Base64 with CRLF line breaks).
+    // This is not supported by PROTOCOL_VERSION_3.
+    LOW_ENTROPY_MODE_ASCII = 5;
 }
 
 enum LowEntropyMaskRotation {

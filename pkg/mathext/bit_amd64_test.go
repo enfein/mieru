@@ -27,15 +27,47 @@ func TestBMI2Implementations(t *testing.T) {
 		t.Skip("CPU does not support BMI2")
 	}
 
+	edgeCases := [][2]uint64{
+		{0, 0},
+		{^uint64(0), 0},
+		{0, ^uint64(0)},
+		{^uint64(0), ^uint64(0)},
+		{1, 1 << 63},
+		{1 << 63, 1 << 63},
+		{0x0123456789abcdef, 0x5555555555555555},
+		{0x0123456789abcdef, 0xaaaaaaaaaaaaaaaa},
+	}
+	for _, tc := range edgeCases {
+		x, mask := tc[0], tc[1]
+		if got, want := pdepGeneric(x, mask), pdepBMI2(x, mask); got != want {
+			t.Fatalf("pdepGeneric(%#x, %#x) = %#x, pdepBMI2 = %#x", x, mask, got, want)
+		}
+		if got, want := pextGeneric(x, mask), pextBMI2(x, mask); got != want {
+			t.Fatalf("pextGeneric(%#x, %#x) = %#x, pextBMI2 = %#x", x, mask, got, want)
+		}
+	}
+
 	r := mrand.New(mrand.NewSource(0))
 	for i := 0; i < 10_000; i++ {
 		x := r.Uint64()
 		mask := r.Uint64()
-		if got, want := pdepBMI2(x, mask), pdepReference(x, mask); got != want {
-			t.Fatalf("pdepBMI2(%#x, %#x) = %#x, want %#x", x, mask, got, want)
+
+		wantPDEP := pdepReference(x, mask)
+		bmi2PDEP := pdepBMI2(x, mask)
+		if bmi2PDEP != wantPDEP {
+			t.Fatalf("pdepBMI2(%#x, %#x) = %#x, want %#x", x, mask, bmi2PDEP, wantPDEP)
 		}
-		if got, want := pextBMI2(x, mask), pextReference(x, mask); got != want {
-			t.Fatalf("pextBMI2(%#x, %#x) = %#x, want %#x", x, mask, got, want)
+		if genPDEP := pdepGeneric(x, mask); genPDEP != bmi2PDEP {
+			t.Fatalf("pdepGeneric(%#x, %#x) = %#x, pdepBMI2 = %#x", x, mask, genPDEP, bmi2PDEP)
+		}
+
+		wantPEXT := pextReference(x, mask)
+		bmi2PEXT := pextBMI2(x, mask)
+		if bmi2PEXT != wantPEXT {
+			t.Fatalf("pextBMI2(%#x, %#x) = %#x, want %#x", x, mask, bmi2PEXT, wantPEXT)
+		}
+		if genPEXT := pextGeneric(x, mask); genPEXT != bmi2PEXT {
+			t.Fatalf("pextGeneric(%#x, %#x) = %#x, pextBMI2 = %#x", x, mask, genPEXT, bmi2PEXT)
 		}
 	}
 }

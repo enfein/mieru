@@ -19,7 +19,6 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"math"
-	mrand "math/rand"
 	"os"
 	"sync"
 	"time"
@@ -32,12 +31,40 @@ var fixedV sync.Map
 
 // Intn returns a random int from [0, n) with scale down distribution.
 func Intn(n int) int {
-	return int(float64(mrand.Intn(n+1)) * scaleDown())
+	if n < 0 {
+		panic("rng: invalid argument to Intn")
+	}
+	if n == 0 {
+		return 0
+	}
+	g := getCSPRNG()
+	u := g.uint64n(uint64(n) + 1)
+	s := scaleDown(g)
+	putCSPRNG(g)
+	res := int(float64(u) * s)
+	if res < 0 || res >= n {
+		res = n - 1
+	}
+	return res
 }
 
-// Intn returns a random int64 from [0, n) with scale down distribution.
+// Int63n returns a random int64 from [0, n) with scale down distribution.
 func Int63n(n int64) int64 {
-	return int64(float64(mrand.Int63n(n+1)) * scaleDown())
+	if n < 0 {
+		panic("rng: invalid argument to Int63n")
+	}
+	if n == 0 {
+		return 0
+	}
+	g := getCSPRNG()
+	u := g.uint64n(uint64(n) + 1)
+	s := scaleDown(g)
+	putCSPRNG(g)
+	res := int64(float64(u) * s)
+	if res < 0 || res >= n {
+		res = n - 1
+	}
+	return res
 }
 
 // IntRange returns a random int from [m, n) with scale down distribution.
@@ -73,11 +100,13 @@ func Uint32WithBits(n int) uint32 {
 	}
 
 	var result uint32
+	g := getCSPRNG()
 	for i := 0; i < n; i++ {
-		j := i + mrand.Intn(len(bitPositions)-i)
+		j := i + int(g.uint64n(uint64(len(bitPositions)-i)))
 		bitPositions[i], bitPositions[j] = bitPositions[j], bitPositions[i]
 		result |= uint32(1) << bitPositions[i]
 	}
+	putCSPRNG(g)
 	return result
 }
 
@@ -133,7 +162,7 @@ func FixedIntVH(n int) int {
 
 // scaleDown returns a random number from [0.0, 1.0), where
 // a smaller number has higher probability to occur compared to a bigger number.
-func scaleDown() float64 {
-	base := mrand.Float64()
+func scaleDown(g *csprng) float64 {
+	base := g.float64()
 	return math.Sqrt(base * base * base)
 }

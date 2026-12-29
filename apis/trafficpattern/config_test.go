@@ -858,13 +858,22 @@ func TestValidate(t *testing.T) {
 			wantErrString: "",
 		},
 		{
+			name: "valid_low_entropy_mode_ascii",
+			pattern: &appctlpb.TrafficPattern{
+				LowEntropy: &appctlpb.LowEntropyPattern{
+					Mode: appctlpb.LowEntropyMode_LOW_ENTROPY_MODE_ASCII.Enum(),
+				},
+			},
+			wantErrString: "",
+		},
+		{
 			name: "low_entropy_mode_invalid",
 			pattern: &appctlpb.TrafficPattern{
 				LowEntropy: &appctlpb.LowEntropyPattern{
-					Mode: appctlpb.LowEntropyMode(5).Enum(),
+					Mode: appctlpb.LowEntropyMode(6).Enum(),
 				},
 			},
-			wantErrString: "mode 5 is invalid",
+			wantErrString: "mode 6 is invalid",
 		},
 		{
 			name: "low_entropy_mask_rotation_invalid",
