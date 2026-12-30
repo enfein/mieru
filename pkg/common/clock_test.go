@@ -16,6 +16,7 @@
 package common
 
 import (
+	"sync"
 	"testing"
 	"time"
 )
@@ -92,5 +93,141 @@ func TestClockAdvanceRealTime(t *testing.T) {
 			}()
 			clock.Advance(time.Second)
 		}()
+	}
+}
+
+func TestClockMonoRealTime(t *testing.T) {
+	var clock Clock
+	before := time.Now().Unix()
+	secPkg := MonoUnixSec()
+	secClock := clock.MonoUnixSec()
+	tickPkg := MonoTick5s()
+	tickClock := clock.MonoTick5s()
+	after := time.Now().Unix()
+
+	if secPkg < before-1 || secPkg > after+1 {
+		t.Errorf("MonoUnixSec() = %d, want within [%d, %d]", secPkg, before-1, after+1)
+	}
+	if secClock < secPkg {
+		t.Errorf("clock.MonoUnixSec() = %d < previous MonoUnixSec() = %d", secClock, secPkg)
+	}
+	if tickPkg != uint64(secPkg/5) && tickPkg != uint64((secPkg+1)/5) {
+		t.Errorf("MonoTick5s() = %d, incompatible with MonoUnixSec() = %d", tickPkg, secPkg)
+	}
+	if tickClock < tickPkg {
+		t.Errorf("clock.MonoTick5s() = %d < previous MonoTick5s() = %d", tickClock, tickPkg)
+	}
+}
+
+func TestClockMonoControlled(t *testing.T) {
+	var clock Clock
+	tests := []struct {
+		name     string
+		set      time.Time
+		advance  time.Duration
+		wantSec  int64
+		wantTick uint64
+	}{
+		{
+			name:     "epoch zero",
+			set:      time.Unix(0, 0).UTC(),
+			wantSec:  0,
+			wantTick: 0,
+		},
+		{
+			name:     "pre-epoch clamps tick to zero",
+			set:      time.Time{},
+			wantSec:  time.Time{}.Unix(),
+			wantTick: 0,
+		},
+		{
+			name:     "tick boundary 4s",
+			set:      time.Unix(4, 999_000_000).UTC(),
+			wantSec:  4,
+			wantTick: 0,
+		},
+		{
+			name:     "tick boundary 5s after sub-second advance",
+			set:      time.Unix(4, 999_000_000).UTC(),
+			advance:  time.Millisecond,
+			wantSec:  5,
+			wantTick: 1,
+		},
+		{
+			name:     "tick boundary 9s",
+			set:      time.Unix(9, 0).UTC(),
+			wantSec:  9,
+			wantTick: 1,
+		},
+		{
+			name:     "tick boundary 10s",
+			set:      time.Unix(9, 0).UTC(),
+			advance:  time.Second,
+			wantSec:  10,
+			wantTick: 2,
+		},
+		{
+			name:     "modern unix timestamp",
+			set:      time.Unix(1_700_000_004, 0).UTC(),
+			advance:  1 * time.Second,
+			wantSec:  1_700_000_005,
+			wantTick: 340_000_001,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			clock.SetTime(tc.set)
+			if tc.advance != 0 {
+				clock.Advance(tc.advance)
+			}
+			if got := clock.MonoUnixSec(); got != tc.wantSec {
+				t.Errorf("MonoUnixSec() = %d, want %d", got, tc.wantSec)
+			}
+			if got := clock.MonoTick5s(); got != tc.wantTick {
+				t.Errorf("MonoTick5s() = %d, want %d", got, tc.wantTick)
+			}
+		})
+	}
+
+	clock.Reset()
+	if got := clock.MonoUnixSec(); got < MonoUnixSec()-1 {
+		t.Errorf("after Reset(), MonoUnixSec() = %d, want real time near %d", got, MonoUnixSec())
+	}
+}
+
+func TestMonoUnixSecAtNoBackwardJump(t *testing.T) {
+	anchor := time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC)
+	anchorSec := anchor.Unix()
+
+	// Simulated backward clock step must clamp elapsed to 0.
+	if got := monoUnixSecAt(anchor, anchorSec, anchor.Add(-30*time.Second)); got != anchorSec {
+		t.Errorf("monoUnixSecAt(backward) = %d, want %d", got, anchorSec)
+	}
+	// Forward step advances strictly by elapsed whole seconds.
+	if got := monoUnixSecAt(anchor, anchorSec, anchor.Add(12*time.Second+900*time.Millisecond)); got != anchorSec+12 {
+		t.Errorf("monoUnixSecAt(forward) = %d, want %d", got, anchorSec+12)
+	}
+}
+
+func TestClockMonoConcurrent(t *testing.T) {
+	var clock Clock
+	clock.SetTime(time.Unix(1_700_000_000, 0).UTC())
+
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := 0; j < 200; j++ {
+				_ = clock.MonoUnixSec()
+				_ = clock.MonoTick5s()
+				clock.Advance(time.Second)
+			}
+		}()
+	}
+	wg.Wait()
+	if got, want := clock.MonoUnixSec(), int64(1_700_000_000+8*200); got != want {
+		t.Errorf("after concurrent Advance, MonoUnixSec() = %d, want %d", got, want)
 	}
 }

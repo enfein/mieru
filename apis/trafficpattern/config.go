@@ -150,8 +150,7 @@ func (c *Config) generateTCPFragment(seed int, unlockAll bool) {
 	}
 
 	if c.original.TcpFragment == nil || c.original.TcpFragment.Target == nil {
-		targetCount := len(appctlpb.TCPFragmentTarget_name)
-		f.Target = appctlpb.TCPFragmentTarget(rng.FixedInt(targetCount, fmt.Sprintf("%d:tcpFragment.target", seed))).Enum()
+		f.Target = appctlpb.TCPFragmentTarget_TCP_FRAGMENT_TARGET_FIRST_WRITE.Enum()
 	}
 
 	if c.original.TcpFragment == nil || c.original.TcpFragment.MinLen == nil {
@@ -270,10 +269,17 @@ func (c *Config) generateLowEntropyPattern(seed int, unlockAll bool) {
 
 	if c.original.LowEntropy == nil || c.original.LowEntropy.Mode == nil {
 		if unlockAll {
-			// Generate a random number in [0, 3].
+			// Select uniformly from {OFF(0), 32(1), 40(2), 48(3), ASCII(5)}.
 			// Never generate deprecated LOW_ENTROPY_MODE_56 (4).
-			modeRange := 4
-			lowEntropy.Mode = appctlpb.LowEntropyMode(rng.FixedInt(modeRange, fmt.Sprintf("%d:lowEntropy.mode", seed))).Enum()
+			modes := [...]appctlpb.LowEntropyMode{
+				appctlpb.LowEntropyMode_LOW_ENTROPY_MODE_OFF,
+				appctlpb.LowEntropyMode_LOW_ENTROPY_MODE_32,
+				appctlpb.LowEntropyMode_LOW_ENTROPY_MODE_40,
+				appctlpb.LowEntropyMode_LOW_ENTROPY_MODE_48,
+				appctlpb.LowEntropyMode_LOW_ENTROPY_MODE_ASCII,
+			}
+			idx := rng.FixedInt(len(modes), fmt.Sprintf("%d:lowEntropy.mode", seed))
+			lowEntropy.Mode = modes[idx].Enum()
 		} else {
 			lowEntropy.Mode = appctlpb.LowEntropyMode_LOW_ENTROPY_MODE_OFF.Enum()
 		}

@@ -20,9 +20,17 @@ import (
 	"io"
 	"net"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/enfein/mieru/v3/pkg/stderror"
+)
+
+const maxNonBlockingDrainBytes int64 = 8 << 20 // 8 MiB safety cap per drain call.
+
+var (
+	_ syscall.Conn = (*writeTimeoutConn)(nil)
+	_ syscall.Conn = (*IdleTrackingConn)(nil)
 )
 
 // NewWriteTimeoutConn wraps conn to limit each write to timeout without imposing
@@ -42,6 +50,15 @@ func (c *writeTimeoutConn) Write(p []byte) (int, error) {
 		return 0, err
 	}
 	return c.Conn.Write(p)
+}
+
+// SyscallConn exposes the underlying raw connection
+// if supported by the wrapped net.Conn.
+func (c *writeTimeoutConn) SyscallConn() (syscall.RawConn, error) {
+	if c == nil {
+		return nil, stderror.ErrNullPointer
+	}
+	return syscallConnFrom(c.Conn)
 }
 
 func NewIdleTrackingConn(conn net.Conn) *IdleTrackingConn {
@@ -71,6 +88,15 @@ func (c *IdleTrackingConn) Write(b []byte) (int, error) {
 	n, err := c.Conn.Write(b)
 	c.recordWrite(n)
 	return n, err
+}
+
+// SyscallConn exposes the underlying raw connection
+// if supported by the wrapped net.Conn.
+func (c *IdleTrackingConn) SyscallConn() (syscall.RawConn, error) {
+	if c == nil {
+		return nil, stderror.ErrNullPointer
+	}
+	return syscallConnFrom(c.Conn)
 }
 
 // ByteCounts returns the bytes read from and written to the connection.
@@ -108,6 +134,30 @@ func (c *IdleTrackingConn) recordWrite(n int) {
 		c.lastActivity = c.clock.Now()
 		c.mu.Unlock()
 	}
+}
+
+func syscallConnFrom(conn net.Conn) (syscall.RawConn, error) {
+	type netConnUnwrapper interface {
+		Unwrap() net.Conn
+	}
+	if conn == nil {
+		return nil, stderror.ErrNullPointer
+	}
+	for conn != nil {
+		if sc, ok := conn.(syscall.Conn); ok {
+			return sc.SyscallConn()
+		}
+		u, ok := conn.(netConnUnwrapper)
+		if !ok {
+			break
+		}
+		next := u.Unwrap()
+		if next == nil || next == conn {
+			break
+		}
+		conn = next
+	}
+	return nil, stderror.ErrUnsupported
 }
 
 type SetReadDeadlineInterface interface {

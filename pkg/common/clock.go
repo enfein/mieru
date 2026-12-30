@@ -20,6 +20,37 @@ import (
 	"time"
 )
 
+var (
+	monoAnchorTime    = time.Now()
+	monoAnchorUnixSec = monoAnchorTime.Unix()
+)
+
+// MonoUnixSec returns the current Unix timestamp in seconds anchored to the
+// process monotonic clock so wall-clock NTP backward steps cannot roll it back.
+func MonoUnixSec() int64 {
+	return monoUnixSecAt(monoAnchorTime, monoAnchorUnixSec, time.Now())
+}
+
+// MonoTick5s returns the current 5-second monotonic tick floor(MonoUnixSec()/5).
+func MonoTick5s() uint64 {
+	return monoTick5sFromSec(MonoUnixSec())
+}
+
+func monoUnixSecAt(anchor time.Time, anchorUnixSec int64, now time.Time) int64 {
+	elapsed := now.Sub(anchor)
+	if elapsed < 0 {
+		elapsed = 0
+	}
+	return anchorUnixSec + int64(elapsed/time.Second)
+}
+
+func monoTick5sFromSec(sec int64) uint64 {
+	if sec <= 0 {
+		return 0
+	}
+	return uint64(sec / 5)
+}
+
 // Clock returns real time by default and can be controlled in tests.
 // Its zero value is ready to use. All methods are safe for concurrent use.
 // A Clock must not be copied after first use.
@@ -33,6 +64,22 @@ func (c *Clock) Now() time.Time {
 		return *now
 	}
 	return time.Now()
+}
+
+// MonoUnixSec returns the monotonic-anchored Unix timestamp in seconds.
+// When the clock is frozen for testing via SetTime, it returns the frozen
+// time's Unix seconds.
+func (c *Clock) MonoUnixSec() int64 {
+	if now := c.now.Load(); now != nil {
+		return now.Unix()
+	}
+	return MonoUnixSec()
+}
+
+// MonoTick5s returns the 5-second monotonic tick floor(c.MonoUnixSec()/5).
+// Negative timestamps clamp to 0.
+func (c *Clock) MonoTick5s() uint64 {
+	return monoTick5sFromSec(c.MonoUnixSec())
 }
 
 // SetTime freezes the clock at now for testing. Time stays fixed until another

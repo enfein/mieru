@@ -72,6 +72,16 @@ func TestExtractLowEntropyConfig(t *testing.T) {
 			wantRotation: appctlpb.LowEntropyMaskRotation_LOW_ENTROPY_MASK_ROTATE_LEFT_3,
 			wantEnabled:  true,
 		},
+		{
+			name: "ascii aliased to mode 48 for v3",
+			pattern: &appctlpb.TrafficPattern{LowEntropy: &appctlpb.LowEntropyPattern{
+				Mode:         appctlpb.LowEntropyMode_LOW_ENTROPY_MODE_ASCII.Enum(),
+				MaskRotation: appctlpb.LowEntropyMaskRotation_LOW_ENTROPY_MASK_ROTATE_RIGHT_5.Enum(),
+			}},
+			wantMode:     appctlpb.LowEntropyMode_LOW_ENTROPY_MODE_48,
+			wantRotation: appctlpb.LowEntropyMaskRotation_LOW_ENTROPY_MASK_ROTATE_RIGHT_5,
+			wantEnabled:  true,
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
