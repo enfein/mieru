@@ -159,16 +159,16 @@ func (u *PacketUnderlay) RemoteAddr() net.Addr {
 }
 
 func (u *PacketUnderlay) AddSession(s *Session, remoteAddr net.Addr) error {
-	if err := u.baseUnderlay.AddSession(s, remoteAddr); err != nil {
+	if err := u.baseUnderlay.addSession(u, s, remoteAddr, 2); err != nil {
 		return err
 	}
-	s.conn = u // override base underlay
-	s.transportProtocol = u.TransportProtocol()
+	if u.onSessionPublished != nil {
+		u.onSessionPublished()
+	}
 	s.forwardStateTo(sessionAttached)
 	close(s.ready)
 	log.Debugf("Adding session %d to %v", s.id, u)
 
-	s.wg.Add(2)
 	go func() {
 		if err := s.runInputLoop(context.Background()); err != nil && !stderror.IsEOF(err) && !stderror.IsClosed(err) {
 			log.Debugf("%v runInputLoop(): %v", s, err)

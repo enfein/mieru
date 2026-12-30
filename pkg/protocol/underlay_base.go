@@ -55,6 +55,15 @@ type baseUnderlay struct {
 
 	sendMutex  sync.Mutex // protect writing data to the connection
 	closeMutex sync.Mutex // protect closing the connection
+	// regMutex serializes session publication with the start of underlay close.
+	// It is a leaf lock (never held across session WaitGroup waits) so callers
+	// that already hold closeMutex can still register sessions safely.
+	regMutex sync.Mutex
+	closing  bool
+
+	// onSessionPublished is an optional test hook invoked right after a session
+	// is published in sessionMap and before worker goroutines are started.
+	onSessionPublished func()
 
 	inBytes  atomic.Int64
 	outBytes atomic.Int64
@@ -96,6 +105,10 @@ func (b *baseUnderlay) Close() error {
 	default:
 	}
 
+	b.regMutex.Lock()
+	b.closing = true
+	b.regMutex.Unlock()
+
 	b.sessionMap.Range(func(k, v any) bool {
 		s := v.(*Session)
 		s.closeWithError(io.ErrClosedPipe)
@@ -129,6 +142,12 @@ func (b *baseUnderlay) RemoteAddr() net.Addr {
 }
 
 func (b *baseUnderlay) AddSession(s *Session, remoteAddr net.Addr) error {
+	return b.addSession(b, s, remoteAddr, 0)
+}
+
+// addSession validates s, initializes its underlay fields and worker WaitGroup
+// count before publishing it in sessionMap, and rolls back on failure.
+func (b *baseUnderlay) addSession(owner Underlay, s *Session, remoteAddr net.Addr, workerCount int) error {
 	if s == nil {
 		return stderror.ErrNullPointer
 	}
@@ -144,12 +163,34 @@ func (b *baseUnderlay) AddSession(s *Session, remoteAddr net.Addr) error {
 	if !b.isClient && s.isClient {
 		return fmt.Errorf("can't add a client session to a server underlay")
 	}
+
+	s.conn = owner
+	s.remoteAddr = remoteAddr
+	s.transportProtocol = owner.TransportProtocol()
+	if workerCount > 0 {
+		s.wg.Add(workerCount)
+	}
+
+	rollback := func() {
+		if workerCount > 0 {
+			s.wg.Add(-workerCount)
+		}
+		s.conn = nil
+		s.remoteAddr = nil
+		s.transportProtocol = common.UnknownTransport
+	}
+
+	b.regMutex.Lock()
+	if b.closing {
+		b.regMutex.Unlock()
+		rollback()
+		return io.ErrClosedPipe
+	}
 	if _, loaded := b.sessionMap.LoadOrStore(s.id, s); loaded {
+		b.regMutex.Unlock()
+		rollback()
 		return stderror.ErrAlreadyExist
 	}
-	s.conn = b
-	s.remoteAddr = remoteAddr
-
 	if s.isClient {
 		metrics.ActiveOpens.Add(1)
 	} else {
@@ -160,6 +201,7 @@ func (b *baseUnderlay) AddSession(s *Session, remoteAddr net.Addr) error {
 	if currEst > maxConn {
 		metrics.MaxConn.Store(currEst)
 	}
+	b.regMutex.Unlock()
 	return nil
 }
 
