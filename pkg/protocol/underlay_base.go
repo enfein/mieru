@@ -129,6 +129,15 @@ func (b *baseUnderlay) RemoteAddr() net.Addr {
 }
 
 func (b *baseUnderlay) AddSession(s *Session, remoteAddr net.Addr) error {
+	return b.addSession(s, remoteAddr, b, 0)
+}
+
+// addSession registers a session that belongs to the given underlay.
+//
+// Close can find the session as soon as it is stored in sessionMap, so the
+// session fields and the number of workers must be set before that.
+// The caller must start the workers if and only if there is no error.
+func (b *baseUnderlay) addSession(s *Session, remoteAddr net.Addr, underlay Underlay, workers int) error {
 	if s == nil {
 		return stderror.ErrNullPointer
 	}
@@ -144,11 +153,17 @@ func (b *baseUnderlay) AddSession(s *Session, remoteAddr net.Addr) error {
 	if !b.isClient && s.isClient {
 		return fmt.Errorf("can't add a client session to a server underlay")
 	}
+
+	prevConn, prevRemoteAddr, prevTransportProtocol := s.conn, s.remoteAddr, s.transportProtocol
+	s.conn = underlay
+	s.remoteAddr = remoteAddr
+	s.transportProtocol = underlay.TransportProtocol()
+	s.wg.Add(workers)
 	if _, loaded := b.sessionMap.LoadOrStore(s.id, s); loaded {
+		s.wg.Add(-workers)
+		s.conn, s.remoteAddr, s.transportProtocol = prevConn, prevRemoteAddr, prevTransportProtocol
 		return stderror.ErrAlreadyExist
 	}
-	s.conn = b
-	s.remoteAddr = remoteAddr
 
 	if s.isClient {
 		metrics.ActiveOpens.Add(1)

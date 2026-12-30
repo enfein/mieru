@@ -165,16 +165,13 @@ func (t *StreamUnderlay) RemoteAddr() net.Addr {
 }
 
 func (t *StreamUnderlay) AddSession(s *Session, remoteAddr net.Addr) error {
-	if err := t.baseUnderlay.AddSession(s, remoteAddr); err != nil {
+	if err := t.addSession(s, remoteAddr, t, 2); err != nil {
 		return err
 	}
-	s.conn = t // override base underlay
-	s.transportProtocol = t.TransportProtocol()
 	s.forwardStateTo(sessionAttached)
 	close(s.ready)
 	log.Debugf("Adding session %d to %v", s.id, t)
 
-	s.wg.Add(2)
 	go func() {
 		if err := s.runInputLoop(context.Background()); err != nil && !stderror.IsEOF(err) && !stderror.IsClosed(err) {
 			log.Debugf("%v runInputLoop(): %v", s, err)
