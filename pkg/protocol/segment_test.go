@@ -356,3 +356,88 @@ func TestSegmentTreeAscend(t *testing.T) {
 		t.Errorf("got %v, want %v", got, want)
 	}
 }
+
+func TestSegmentTreeBytes(t *testing.T) {
+	tests := []struct {
+		name  string
+		apply func(t *testing.T, st *segmentTree)
+		want  int
+	}{
+		{
+			name: "insert",
+			apply: func(t *testing.T, st *segmentTree) {
+				if !st.Insert(testDataSegment(1, 1, []byte("abcd"), common.StreamTransport)) {
+					t.Fatal("insert 1 failed")
+				}
+				if !st.Insert(testDataSegment(1, 2, []byte("ef"), common.StreamTransport)) {
+					t.Fatal("insert 2 failed")
+				}
+			},
+			want: 6,
+		},
+		{
+			name: "replace",
+			apply: func(t *testing.T, st *segmentTree) {
+				if !st.Insert(testDataSegment(1, 1, []byte("abcd"), common.StreamTransport)) {
+					t.Fatal("insert failed")
+				}
+				if !st.Insert(testDataSegment(1, 1, []byte("ef"), common.StreamTransport)) {
+					t.Fatal("replace failed")
+				}
+			},
+			want: 2,
+		},
+		{
+			name: "delete_min",
+			apply: func(t *testing.T, st *segmentTree) {
+				if !st.Insert(testDataSegment(1, 1, []byte("abcd"), common.StreamTransport)) {
+					t.Fatal("insert 1 failed")
+				}
+				if !st.Insert(testDataSegment(1, 2, []byte("ef"), common.StreamTransport)) {
+					t.Fatal("insert 2 failed")
+				}
+				if _, ok := st.DeleteMin(); !ok {
+					t.Fatal("DeleteMin failed")
+				}
+			},
+			want: 2,
+		},
+		{
+			name: "delete_min_if",
+			apply: func(t *testing.T, st *segmentTree) {
+				if !st.Insert(testDataSegment(1, 1, []byte("abcd"), common.StreamTransport)) {
+					t.Fatal("insert 1 failed")
+				}
+				if !st.Insert(testDataSegment(1, 2, []byte("ef"), common.StreamTransport)) {
+					t.Fatal("insert 2 failed")
+				}
+				if _, ok := st.DeleteMinIf(func(*segment) bool { return false }); ok {
+					t.Fatal("DeleteMinIf should not delete")
+				}
+				if seg, ok := st.DeleteMinIf(func(*segment) bool { return true }); !ok || len(seg.payload) != 4 {
+					t.Fatal("DeleteMinIf failed")
+				}
+			},
+			want: 2,
+		},
+		{
+			name: "delete_all",
+			apply: func(t *testing.T, st *segmentTree) {
+				if !st.Insert(testDataSegment(1, 1, []byte("abcd"), common.StreamTransport)) {
+					t.Fatal("insert failed")
+				}
+				st.DeleteAll()
+			},
+			want: 0,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			st := newSegmentTree(4)
+			test.apply(t, st)
+			if got := st.Bytes(); got != test.want {
+				t.Errorf("Bytes() = %d, want %d", got, test.want)
+			}
+		})
+	}
+}

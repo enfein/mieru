@@ -172,8 +172,9 @@ type segmentIterator func(*segment) bool
 
 // segmentTree is a B-tree to store multiple Segment in order.
 type segmentTree struct {
-	tr  *btree.BTreeG[*segment]
-	cap int
+	tr    *btree.BTreeG[*segment]
+	cap   int
+	bytes int // total payload bytes stored in the tree
 
 	mu                sync.Mutex
 	chanEmptyEvent    chan struct{}
@@ -208,10 +209,12 @@ func (t *segmentTree) Insert(seg *segment) (ok bool) {
 	}
 	prev, replace := t.tr.ReplaceOrInsert(seg)
 	if replace {
+		t.bytes += len(seg.payload) - len(prev.payload)
 		if log.IsLevelEnabled(log.TraceLevel) {
 			log.Tracef("%v is replaced by %v", prev, seg)
 		}
 	} else {
+		t.bytes += len(seg.payload)
 		t.notifyNotEmpty()
 	}
 	return true
@@ -233,6 +236,7 @@ func (t *segmentTree) DeleteMin() (*segment, bool) {
 	if seg == nil {
 		panic("segmentTree.DeleteMin() return nil")
 	}
+	t.bytes -= len(seg.payload)
 	if t.tr.Len() > 0 {
 		t.notifyNotEmpty()
 	} else {
@@ -267,6 +271,7 @@ func (t *segmentTree) DeleteMinIf(si segmentIterator) (*segment, bool) {
 		if seg == nil {
 			panic("segmentTree.DeleteMin() return nil")
 		}
+		t.bytes -= len(seg.payload)
 	}
 	if t.tr.Len() > 0 {
 		t.notifyNotEmpty()
@@ -282,6 +287,7 @@ func (t *segmentTree) DeleteAll() {
 	defer t.mu.Unlock()
 
 	t.tr.Clear(false)
+	t.bytes = 0
 	t.notifyEmpty()
 }
 
@@ -331,6 +337,13 @@ func (t *segmentTree) Remaining() int {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return t.cap - t.tr.Len()
+}
+
+// Bytes returns the total payload bytes stored in the tree.
+func (t *segmentTree) Bytes() int {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.bytes
 }
 
 func (t *segmentTree) notifyEmpty() {
