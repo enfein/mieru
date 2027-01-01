@@ -19,11 +19,11 @@ import (
 	"bytes"
 	crand "crypto/rand"
 	"encoding/hex"
-	mrand "math/rand"
 	"testing"
 
 	"github.com/enfein/mieru/v3/pkg/appctl/appctlpb"
 	"github.com/enfein/mieru/v3/pkg/common"
+	"github.com/enfein/mieru/v3/pkg/rng"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -70,7 +70,7 @@ func TestAEADBlockCipherEncryptDecrypt(t *testing.T) {
 			t.Fatalf("IsStateless() = %v, want %v", cipher.IsStateless(), true)
 		}
 
-		size := mrand.Intn(4096)
+		size := rng.UniformIntn(4096)
 		data := make([]byte, size)
 		if _, err := crand.Read(data); err != nil {
 			t.Fatalf("fail to generate data: %v", err)

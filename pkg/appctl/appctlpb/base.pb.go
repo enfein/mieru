@@ -781,6 +781,7 @@ func (x *PortBinding) GetPortRange() string {
 	return ""
 }
 
+// The next field number is 8.
 type User struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// User name is also the ID of user.
@@ -788,9 +789,12 @@ type User struct {
 	Name *string `protobuf:"bytes,1,opt,name=name,proto3,oneof" json:"name,omitempty"`
 	// Raw password.
 	Password *string `protobuf:"bytes,2,opt,name=password,proto3,oneof" json:"password,omitempty"`
-	// Hashed password.
+	// Hashed password for protocol v3.
 	// Stored with hex encoding.
 	HashedPassword *string `protobuf:"bytes,3,opt,name=hashedPassword,proto3,oneof" json:"hashedPassword,omitempty"`
+	// Hashed password (32-byte master key) for protocol v4.
+	// Stored with hex encoding.
+	HashedPasswordV4 *string `protobuf:"bytes,7,opt,name=hashedPasswordV4,proto3,oneof" json:"hashedPasswordV4,omitempty"`
 	// User quotas.
 	// This field has no effect at the client side.
 	Quotas []*Quota `protobuf:"bytes,4,rep,name=quotas,proto3" json:"quotas,omitempty"`
@@ -851,6 +855,13 @@ func (x *User) GetPassword() string {
 func (x *User) GetHashedPassword() string {
 	if x != nil && x.HashedPassword != nil {
 		return *x.HashedPassword
+	}
+	return ""
+}
+
+func (x *User) GetHashedPasswordV4() string {
+	if x != nil && x.HashedPasswordV4 != nil {
+		return *x.HashedPasswordV4
 	}
 	return ""
 }
@@ -1400,17 +1411,19 @@ const file_appctl_proto_base_proto_rawDesc = "" +
 	"\x05_portB\v\n" +
 	"\t_protocolB\f\n" +
 	"\n" +
-	"_portRange\"\xc6\x02\n" +
+	"_portRange\"\x8c\x03\n" +
 	"\x04User\x12\x17\n" +
 	"\x04name\x18\x01 \x01(\tH\x00R\x04name\x88\x01\x01\x12\x1f\n" +
 	"\bpassword\x18\x02 \x01(\tH\x01R\bpassword\x88\x01\x01\x12+\n" +
-	"\x0ehashedPassword\x18\x03 \x01(\tH\x02R\x0ehashedPassword\x88\x01\x01\x12+\n" +
+	"\x0ehashedPassword\x18\x03 \x01(\tH\x02R\x0ehashedPassword\x88\x01\x01\x12/\n" +
+	"\x10hashedPasswordV4\x18\a \x01(\tH\x03R\x10hashedPasswordV4\x88\x01\x01\x12+\n" +
 	"\x06quotas\x18\x04 \x03(\v2\x13.mieru.appctl.QuotaR\x06quotas\x12+\n" +
-	"\x0eallowPrivateIP\x18\x05 \x01(\bH\x03R\x0eallowPrivateIP\x88\x01\x01\x12-\n" +
-	"\x0fallowLoopbackIP\x18\x06 \x01(\bH\x04R\x0fallowLoopbackIP\x88\x01\x01B\a\n" +
+	"\x0eallowPrivateIP\x18\x05 \x01(\bH\x04R\x0eallowPrivateIP\x88\x01\x01\x12-\n" +
+	"\x0fallowLoopbackIP\x18\x06 \x01(\bH\x05R\x0fallowLoopbackIP\x88\x01\x01B\a\n" +
 	"\x05_nameB\v\n" +
 	"\t_passwordB\x11\n" +
-	"\x0f_hashedPasswordB\x11\n" +
+	"\x0f_hashedPasswordB\x13\n" +
+	"\x11_hashedPasswordV4B\x11\n" +
 	"\x0f_allowPrivateIPB\x12\n" +
 	"\x10_allowLoopbackIP\"Z\n" +
 	"\x05Quota\x12\x17\n" +

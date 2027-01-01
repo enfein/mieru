@@ -90,6 +90,7 @@ enum ProxyProtocol {
     SOCKS5_PROXY_PROTOCOL = 1;
 }
 
+// The next field number is 8.
 message User {
 
     // User name is also the ID of user.
@@ -99,9 +100,13 @@ message User {
     // Raw password.
     optional string password = 2;
 
-    // Hashed password.
+    // Hashed password for protocol v3.
     // Stored with hex encoding.
     optional string hashedPassword = 3;
+
+    // Hashed password (32-byte master key) for protocol v4.
+    // Stored with hex encoding.
+    optional string hashedPasswordV4 = 7;
 
     // User quotas.
     // This field has no effect at the client side.

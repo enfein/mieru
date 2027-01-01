@@ -138,6 +138,28 @@ func (g *csprng) float64() float64 {
 	return float64(g.uint64()>>11) / (1 << 53)
 }
 
+// readCryptoRand fills b directly from crypto/rand using a chunked buffer so
+// callers passing small stack-allocated slices to ReadBytes do not escape.
+//
+//go:noinline
+func readCryptoRand(b []byte) {
+	var tmp [csprngBufSize]byte
+	for len(b) > 0 {
+		n := len(b)
+		if n > len(tmp) {
+			n = len(tmp)
+		}
+		if _, err := io.ReadFull(crand.Reader, tmp[:n]); err != nil {
+			panic("rng: crypto/rand read failed: " + err.Error())
+		}
+		copy(b[:n], tmp[:n])
+		b = b[n:]
+	}
+	for i := range tmp {
+		tmp[i] = 0
+	}
+}
+
 // ReadBytes fills b with random bytes from the pooled ChaCha20 CSPRNG seeded
 // from crypto/rand, or directly from crypto/rand when len(b) >= 4096.
 //
@@ -147,9 +169,7 @@ func ReadBytes(b []byte) {
 		return
 	}
 	if len(b) >= csprngBufSize {
-		if _, err := io.ReadFull(crand.Reader, b); err != nil {
-			panic("rng: crypto/rand read failed: " + err.Error())
-		}
+		readCryptoRand(b)
 		return
 	}
 	g := getCSPRNG()

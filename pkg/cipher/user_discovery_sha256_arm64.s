@@ -1,0 +1,163 @@
+// Copyright (C) 2026  mieru authors
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+//go:build arm64 && !purego
+
+#include "textflag.h"
+
+// W[8..15] of the HMAC-SHA256 outer block (64 + 32 = 96 bytes = 768 bits).
+DATA sha256OuterPad<>+0(SB)/4, $0x80000000
+DATA sha256OuterPad<>+4(SB)/4, $0x00000000
+DATA sha256OuterPad<>+8(SB)/4, $0x00000000
+DATA sha256OuterPad<>+12(SB)/4, $0x00000000
+DATA sha256OuterPad<>+16(SB)/4, $0x00000000
+DATA sha256OuterPad<>+20(SB)/4, $0x00000000
+DATA sha256OuterPad<>+24(SB)/4, $0x00000000
+DATA sha256OuterPad<>+28(SB)/4, $0x00000300
+GLOBL sha256OuterPad<>(SB), RODATA, $32
+
+#define HASHUPDATE(wk) \
+	SHA256H		wk, V3, V2 \
+	SHA256H2	wk, V8, V3 \
+	VMOV		V2.B16, V8.B16
+
+// func hmacHintSHA2ARM64(m *HintMidstate, kwIn *[64]uint32, out *[8]uint32)
+TEXT ·hmacHintSHA2ARM64(SB), NOSPLIT, $0-24
+	MOVD	m+0(FP), R0
+	MOVD	kwIn+8(FP), R1
+	MOVD	out+16(FP), R2
+
+	// Inner SHA-256 block: m.ipad + precomputed kwIn[0..63].
+	VLD1.P	32(R0), [V0.S4, V1.S4]
+	VLD1.P	64(R1), [V16.S4, V17.S4, V18.S4, V19.S4]
+	VLD1.P	64(R1), [V20.S4, V21.S4, V22.S4, V23.S4]
+	VLD1.P	64(R1), [V24.S4, V25.S4, V26.S4, V27.S4]
+	VLD1	(R1), [V28.S4, V29.S4, V30.S4, V31.S4]
+
+	VMOV	V0.B16, V2.B16
+	VMOV	V1.B16, V3.B16
+	VMOV	V2.B16, V8.B16
+
+	HASHUPDATE(V16.S4)
+	HASHUPDATE(V17.S4)
+	HASHUPDATE(V18.S4)
+	HASHUPDATE(V19.S4)
+	HASHUPDATE(V20.S4)
+	HASHUPDATE(V21.S4)
+	HASHUPDATE(V22.S4)
+	HASHUPDATE(V23.S4)
+	HASHUPDATE(V24.S4)
+	HASHUPDATE(V25.S4)
+	HASHUPDATE(V26.S4)
+	HASHUPDATE(V27.S4)
+	HASHUPDATE(V28.S4)
+	HASHUPDATE(V29.S4)
+	HASHUPDATE(V30.S4)
+	HASHUPDATE(V31.S4)
+
+	// Inner digest becomes W[0..7] (V4, V5) of the outer SHA-256 block.
+	VADD	V2.S4, V0.S4, V4.S4
+	VADD	V3.S4, V1.S4, V5.S4
+
+	// Load m.opad (R0 was advanced by 32), outer padding W[8..15], and sha256K.
+	VLD1	(R0), [V0.S4, V1.S4]
+	MOVD	$sha256OuterPad<>+0(SB), R3
+	VLD1	(R3), [V6.S4, V7.S4]
+	MOVD	$·sha256K+0(SB), R3
+	VLD1.P	64(R3), [V16.S4, V17.S4, V18.S4, V19.S4]
+	VLD1.P	64(R3), [V20.S4, V21.S4, V22.S4, V23.S4]
+	VLD1.P	64(R3), [V24.S4, V25.S4, V26.S4, V27.S4]
+	VLD1	(R3), [V28.S4, V29.S4, V30.S4, V31.S4]
+
+	VMOV	V0.B16, V2.B16
+	VMOV	V1.B16, V3.B16
+	VMOV	V2.B16, V8.B16
+
+	VADD		V16.S4, V4.S4, V9.S4
+	SHA256SU0	V5.S4, V4.S4
+	HASHUPDATE(V9.S4)
+
+	VADD		V17.S4, V5.S4, V9.S4
+	SHA256SU0	V6.S4, V5.S4
+	SHA256SU1	V7.S4, V6.S4, V4.S4
+	HASHUPDATE(V9.S4)
+
+	VADD		V18.S4, V6.S4, V9.S4
+	SHA256SU0	V7.S4, V6.S4
+	SHA256SU1	V4.S4, V7.S4, V5.S4
+	HASHUPDATE(V9.S4)
+
+	VADD		V19.S4, V7.S4, V9.S4
+	SHA256SU0	V4.S4, V7.S4
+	SHA256SU1	V5.S4, V4.S4, V6.S4
+	HASHUPDATE(V9.S4)
+
+	VADD		V20.S4, V4.S4, V9.S4
+	SHA256SU0	V5.S4, V4.S4
+	SHA256SU1	V6.S4, V5.S4, V7.S4
+	HASHUPDATE(V9.S4)
+
+	VADD		V21.S4, V5.S4, V9.S4
+	SHA256SU0	V6.S4, V5.S4
+	SHA256SU1	V7.S4, V6.S4, V4.S4
+	HASHUPDATE(V9.S4)
+
+	VADD		V22.S4, V6.S4, V9.S4
+	SHA256SU0	V7.S4, V6.S4
+	SHA256SU1	V4.S4, V7.S4, V5.S4
+	HASHUPDATE(V9.S4)
+
+	VADD		V23.S4, V7.S4, V9.S4
+	SHA256SU0	V4.S4, V7.S4
+	SHA256SU1	V5.S4, V4.S4, V6.S4
+	HASHUPDATE(V9.S4)
+
+	VADD		V24.S4, V4.S4, V9.S4
+	SHA256SU0	V5.S4, V4.S4
+	SHA256SU1	V6.S4, V5.S4, V7.S4
+	HASHUPDATE(V9.S4)
+
+	VADD		V25.S4, V5.S4, V9.S4
+	SHA256SU0	V6.S4, V5.S4
+	SHA256SU1	V7.S4, V6.S4, V4.S4
+	HASHUPDATE(V9.S4)
+
+	VADD		V26.S4, V6.S4, V9.S4
+	SHA256SU0	V7.S4, V6.S4
+	SHA256SU1	V4.S4, V7.S4, V5.S4
+	HASHUPDATE(V9.S4)
+
+	VADD		V27.S4, V7.S4, V9.S4
+	SHA256SU0	V4.S4, V7.S4
+	SHA256SU1	V5.S4, V4.S4, V6.S4
+	HASHUPDATE(V9.S4)
+
+	VADD		V28.S4, V4.S4, V9.S4
+	HASHUPDATE(V9.S4)
+	SHA256SU1	V6.S4, V5.S4, V7.S4
+
+	VADD		V29.S4, V5.S4, V9.S4
+	HASHUPDATE(V9.S4)
+
+	VADD		V30.S4, V6.S4, V9.S4
+	HASHUPDATE(V9.S4)
+
+	VADD		V31.S4, V7.S4, V9.S4
+	HASHUPDATE(V9.S4)
+
+	VADD	V2.S4, V0.S4, V0.S4
+	VADD	V3.S4, V1.S4, V1.S4
+	VST1	[V0.S4, V1.S4], (R2)
+	RET

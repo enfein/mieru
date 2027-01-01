@@ -18,9 +18,10 @@ package cipher
 import (
 	"errors"
 	"fmt"
-	mrand "math/rand"
 	"sync"
 	"time"
+
+	"github.com/enfein/mieru/v3/pkg/rng"
 )
 
 const (
@@ -64,7 +65,7 @@ func getCachedCiphers(password string, now time.Time) (*cachedCiphers, error) {
 	if ok {
 		entry := c.(*cachedCiphers)
 		// Check if the cached entry is expired.
-		jitter := time.Duration(mrand.Intn(cacheValidMaxJitterMs)) * time.Millisecond
+		jitter := time.Duration(rng.UniformIntn(cacheValidMaxJitterMs)) * time.Millisecond
 		if entry.epoch != cipherKeyEpoch(now) || entry.createTime.Add(cacheValidInterval-jitter).Before(now) {
 			ok = false
 		}

@@ -22,12 +22,12 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	mrand "math/rand"
 	"sync"
 
 	"github.com/enfein/mieru/v3/apis/constant"
 	"github.com/enfein/mieru/v3/pkg/appctl/appctlpb"
 	"github.com/enfein/mieru/v3/pkg/common"
+	"github.com/enfein/mieru/v3/pkg/rng"
 	"golang.org/x/crypto/chacha20poly1305"
 	"google.golang.org/protobuf/proto"
 )
@@ -312,7 +312,7 @@ func (c *aeadBlockCipher) newNonceTo(nonce []byte) error {
 	case appctlpb.NonceType_NONCE_TYPE_FIXED:
 		hexStrings := c.noncePattern.GetCustomHexStrings()
 		if len(hexStrings) > 0 {
-			idx := mrand.Intn(len(hexStrings))
+			idx := rng.UniformIntn(len(hexStrings))
 			prefix, err := hex.DecodeString(hexStrings[idx])
 			if err == nil {
 				copyLen := len(prefix)
@@ -344,7 +344,7 @@ func (c *aeadBlockCipher) nonceRewriteLen() int {
 	if minLen == maxLen {
 		return minLen
 	}
-	rangeSize := mrand.Intn(maxLen - minLen + 1)
+	rangeSize := rng.UniformIntn(maxLen - minLen + 1)
 	return minLen + rangeSize
 }
 

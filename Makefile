@@ -17,9 +17,8 @@ ROOT=$(shell git rev-parse --show-toplevel)
 SHORT_SHA=$(shell git rev-parse --short HEAD)
 PROJECT_NAME=$(shell basename "${ROOT}")
 TEST_BINARY_PREREQ = test-binary
-BENCH_TIME ?= 10s
 FUZZ_TIME ?= 10s
-BENCH_PACKAGES ?= ./internal/bufpool ./pkg/cipher ./pkg/common ./pkg/metrics ./pkg/protocol ./pkg/protocol/serveruser
+BENCH_PACKAGES ?= ./internal/bufpool ./pkg/cipher ./pkg/common ./pkg/metrics ./pkg/protocol ./pkg/protocol/serveruser ./pkg/replay
 FUZZ_PACKAGES ?= ./pkg/protocol
 
 # If this version is changed, also change the version in
@@ -82,7 +81,7 @@ lint:
 .PHONY: bench
 bench:
 	go clean -testcache
-	CGO_ENABLED=0 go test -run='^$$' -bench=. -benchtime=${BENCH_TIME} ${BENCH_PACKAGES}
+	CGO_ENABLED=0 go test -run='^$$' -bench=. ${BENCH_PACKAGES}
 
 # Run fuzz tests.
 .PHONY: fuzz
