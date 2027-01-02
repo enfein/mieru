@@ -33,11 +33,13 @@ const (
 	// before triggering a capacity rotation and 0-RTT cooldown.
 	StrikeShardCapacity = 16384
 
-	// StrikeExpireIntervalSec is the time-based rotation interval in seconds (> 120s clock tolerance).
-	StrikeExpireIntervalSec int64 = 180
+	// StrikeExpireIntervalSec is the time-based rotation interval in seconds
+	// (> 240s two-sided ±120s clock tolerance plus 45s max TCP handshake deadline).
+	StrikeExpireIntervalSec int64 = 300
 
-	// Strike0RTTCooldownSec is the per-shard 0-RTT disable duration in seconds after a capacity eviction.
-	Strike0RTTCooldownSec int64 = 240
+	// Strike0RTTCooldownSec is the per-shard 0-RTT disable duration in seconds after a capacity eviction
+	// (> 240s two-sided ±120s clock tolerance plus 45s max TCP handshake deadline).
+	Strike0RTTCooldownSec int64 = 300
 )
 
 // StrikeKey is the 128-bit SipHash-2-4 replay identifier of a protocol v4 ClientHello.
@@ -56,9 +58,9 @@ type strikeShard struct {
 // StrikeRegister implements the Tier-1 protocol v4 handshake anti-replay register.
 //
 // It partitions 128-bit SipHash-2-4 strike keys across 64 cache-line-padded
-// shards. Each shard maintains current and previous maps rotating every 180s
+// shards. Each shard maintains current and previous maps rotating every 300s
 // or upon reaching 16,384 entries. Capacity-triggered eviction disables 0-RTT
-// acceptance on that shard for 240s anchored strictly to the server's monotonic
+// acceptance on that shard for 300s anchored strictly to the server's monotonic
 // clock while continuing to accept 1-RTT handshakes.
 type StrikeRegister struct {
 	seedK0            uint64
@@ -167,7 +169,7 @@ func (r *StrikeRegister) PreCheck(key StrikeKey) bool {
 // or committed=false if key was already present (replay, reject).
 //
 // When committed=true, allow0RTT is true iff the shard is not currently within
-// the 240s monotonic-server-clock cooldown following a capacity eviction.
+// the 300s monotonic-server-clock cooldown following a capacity eviction.
 // When committed=false, allow0RTT is always false.
 func (r *StrikeRegister) CommitAndCheck0RTT(key StrikeKey) (committed bool, allow0RTT bool) {
 	s := r.shardFor(key)

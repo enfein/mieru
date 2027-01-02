@@ -16,9 +16,6 @@
 package serveruser
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
-	"fmt"
 	"sort"
 	"sync"
 	"sync/atomic"
@@ -26,30 +23,17 @@ import (
 	"github.com/enfein/mieru/v3/apis/constant"
 	"github.com/enfein/mieru/v3/pkg/appctl/appctlpb"
 	"github.com/enfein/mieru/v3/pkg/cipher"
+	"github.com/enfein/mieru/v3/pkg/common"
 	"github.com/enfein/mieru/v3/pkg/log"
 )
-
-// metadataLength is the fixed plaintext size of mieru protocol metadata.
-// We don't use the definition in protocol package, because protocol depends on
-// this package.
-const metadataLength = 32
-
-// user is the immutable authentication record used by server side user discovery.
-// IDs are dense within one generation and start at 1. ID 0 is reserved for an
-// empty source-user cache slot.
-type user struct {
-	id         uint32
-	name       string
-	credential [sha256.Size]byte
-	decryptor  *cipher.StatelessDecryptor
-	policy     Policy
-}
 
 // Policy contains the value-based user settings retained after
 // authentication.
 type Policy struct {
-	name   string
-	quotas []Quota
+	name            string
+	quotas          []Quota
+	allowPrivateIP  bool
+	allowLoopbackIP bool
 }
 
 // Quota is one traffic allowance in a server user policy.
@@ -64,24 +48,30 @@ func (p Policy) Name() string { return p.name }
 // Quotas returns the immutable traffic allowances in this policy.
 func (p Policy) Quotas() []Quota { return p.quotas }
 
+// AllowPrivateIP reports whether the user is allowed to connect to private IP destinations.
+func (p Policy) AllowPrivateIP() bool { return p.allowPrivateIP }
+
+// AllowLoopbackIP reports whether the user is allowed to connect to loopback IP destinations.
+func (p Policy) AllowLoopbackIP() bool { return p.allowLoopbackIP }
+
 // Days returns the quota lookback period in days.
 func (q Quota) Days() int32 { return q.days }
 
 // Megabytes returns the quota allowance in megabytes.
 func (q Quota) Megabytes() int32 { return q.megabytes }
 
-// state is immutable after publication, except for its explicitly
-// concurrent cache. A cache belongs to exactly one state generation.
-type state struct {
-	users []user
-	cache *sourceUserCache
-}
-
 // Registry owns the current server users and their source decryption cache.
-// Its zero value is ready to use.
+// Its zero value is ready to use and defaults to protocol version 3.
 type Registry struct {
-	users atomic.Pointer[state]
-	stats sourceUserCacheStats
+	protocolVersion atomic.Int32
+	clock           atomic.Pointer[common.Clock]
+	reloadMu        sync.Mutex
+	users           atomic.Pointer[state]
+	usersV4         atomic.Pointer[stateV4]
+	stats           sourceUserCacheStats
+
+	// deriveMasterKeyV4 overrides cipher.DeriveMasterKeyV4 in tests.
+	deriveMasterKeyV4 func(username, password []byte) [cipher.MasterKeySizeV4]byte
 }
 
 // Source identifies an optional source-user cache lookup.
@@ -99,48 +89,27 @@ const (
 	matchRegistryHint
 )
 
-// discoveryResult contains only the matched identity and immutable
-// policy needed after discovery. generation is retained only while the caller
-// validates and commits initial authentication; established connections and
-// sessions must not retain it.
-type discoveryResult struct {
-	block             cipher.BlockCipher
-	decryptedMetadata []byte
-	userID            uint32
-	userContext       cipher.BlockContext
-	policy            Policy
-	origin            matchOrigin
-	generation        *state
-	attempts          int
-}
-
 // Authentication is retained only while a newly authenticated
-// segment is structurally validated and dispatched. In particular, generation
-// must not be retained by an established underlay or session.
+// segment or handshake is structurally validated and dispatched.
+// In particular, its cache reference must not be retained by an
+// established underlay or session after Record() is invoked.
 type Authentication struct {
-	userID     uint32
-	policy     Policy
-	origin     matchOrigin
-	generation *state
-	source     Source
-}
-
-func (r discoveryResult) authentication(source Source) Authentication {
-	return Authentication{
-		userID:     r.userID,
-		policy:     r.policy,
-		origin:     r.origin,
-		generation: r.generation,
-		source:     source,
-	}
+	userID uint32
+	policy Policy
+	origin matchOrigin
+	cache  *sourceUserCache
+	source Source
 }
 
 func (a *Authentication) valid() bool {
-	return a != nil && a.userID != 0 && a.generation != nil
+	return a != nil && a.userID != 0 && a.cache != nil
 }
 
 // Valid reports whether this value holds a pending authentication.
 func (a *Authentication) Valid() bool { return a.valid() }
+
+// UserID returns the generation-local numeric identifier of the authenticated user.
+func (a Authentication) UserID() uint32 { return a.userID }
 
 // Policy returns the immutable policy of the authenticated user.
 func (a Authentication) Policy() Policy { return a.policy }
@@ -152,10 +121,10 @@ func (a *Authentication) recordAuthenticated() {
 	if !a.valid() {
 		return
 	}
-	generation := a.generation
-	a.generation = nil
-	if a.source.valid && generation.cache != nil {
-		generation.cache.recordAuthenticated(a.source.key, a.userID)
+	cache := a.cache
+	a.cache = nil
+	if a.source.valid && cache != nil {
+		cache.recordAuthenticated(a.source.key, a.userID)
 	}
 }
 
@@ -163,79 +132,46 @@ func (a *Authentication) recordAuthenticated() {
 // when the source is unavailable or the user generation has been retired.
 func (a *Authentication) Record() { a.recordAuthenticated() }
 
-// sourceUserCache owns an atomically detachable table. Cache lookup and update
-// operations load table once; retirement prevents later operations from
-// starting while allowing an operation that already loaded the table to finish.
-type sourceUserCache struct {
-	table       atomic.Pointer[sourceUserCacheTable]
-	stats       *sourceUserCacheStats
-	tick        sourceUserCacheTickFunc
-	bucketLocks [sourceUserCacheLockStripes]sync.Mutex
+// SetProtocolVersion configures the protocol version used by SetUsers and
+// HasUsers. PROTOCOL_VERSION_0 (unset) is treated as PROTOCOL_VERSION_3.
+func (r *Registry) SetProtocolVersion(version appctlpb.ProtocolVersion) {
+	r.reloadMu.Lock()
+	defer r.reloadMu.Unlock()
+	r.protocolVersion.Store(int32(version))
 }
 
-const (
-	sourceUserCacheBucketCount = 4096
-	sourceUserCacheWays        = 4
-	sourceUserCacheUsers       = 16
-	sourceUserCacheLockStripes = 256
-)
-
-type sourceUserCacheTable struct {
-	buckets [sourceUserCacheBucketCount]sourceUserCacheBucket
-}
-
-type sourceUserCacheBucket struct {
-	ways [sourceUserCacheWays]atomic.Pointer[sourceUserCacheEntry]
-}
-
-type sourceUserCacheEntry struct {
-	key        [16]byte
-	lastActive atomic.Uint32
-	users      [sourceUserCacheUsers]atomic.Uint64
-}
-
-func newSourceUserCache(stats *sourceUserCacheStats) *sourceUserCache {
-	return newSourceUserCacheWithTick(stats, sourceUserCacheCurrentTick)
-}
-
-func (c *sourceUserCache) loadTable() *sourceUserCacheTable {
-	if c == nil {
-		return nil
+// ProtocolVersion returns the effective protocol version configured on the registry.
+func (r *Registry) ProtocolVersion() appctlpb.ProtocolVersion {
+	v := appctlpb.ProtocolVersion(r.protocolVersion.Load())
+	if v == appctlpb.ProtocolVersion_PROTOCOL_VERSION_4 {
+		return appctlpb.ProtocolVersion_PROTOCOL_VERSION_4
 	}
-	return c.table.Load()
+	return appctlpb.ProtocolVersion_PROTOCOL_VERSION_3
 }
 
-func (c *sourceUserCache) retire() {
-	if c != nil {
-		c.table.Swap(nil)
-	}
+// SetClock sets an optional clock used by v4 epoch caching and per-user
+// handshake rate limiting. Passing nil restores real system time.
+func (r *Registry) SetClock(clock *common.Clock) {
+	r.clock.Store(clock)
 }
 
-// SetUsers compiles and atomically publishes a new server user generation.
+// SetUsers compiles and atomically publishes a new server user generation
+// according to the configured protocol version.
 func (r *Registry) SetUsers(users map[string]*appctlpb.User) {
-	state := buildState(users, &r.stats)
-	old := r.users.Swap(state)
-	if old != nil {
-		old.cache.retire()
+	if r.ProtocolVersion() == appctlpb.ProtocolVersion_PROTOCOL_VERSION_4 {
+		r.SetUsersV4(users)
+		return
 	}
+	r.SetUsersV3(users)
 }
 
-// HasUsers reports whether the current generation contains a usable user.
+// HasUsers reports whether the configured protocol version's current
+// generation contains a usable user.
 func (r *Registry) HasUsers() bool {
-	state := r.users.Load()
-	return state != nil && len(state.users) != 0
-}
-
-// Discover decrypts metadata with the current user registry. When
-// requireCurrent is true, discovery retries if users are reloaded before the
-// result is returned.
-func (r *Registry) Discover(encryptedMetadata []byte, source Source, requireCurrent bool) (cipher.BlockCipher, []byte, Authentication, error) {
-	result, err := discoverUser(&r.users, encryptedMetadata, source, requireCurrent, nil)
-	if err != nil {
-		return nil, nil, Authentication{}, err
+	if r.ProtocolVersion() == appctlpb.ProtocolVersion_PROTOCOL_VERSION_4 {
+		return r.HasUsersV4()
 	}
-	result.block.SetBlockContext(result.userContext)
-	return result.block, result.decryptedMetadata, result.authentication(source), nil
+	return r.HasUsersV3()
 }
 
 // FlushMetrics publishes cache counter deltas to the metrics registry.
@@ -243,25 +179,26 @@ func (r *Registry) FlushMetrics() {
 	r.stats.flushTo(registeredSourceUserCacheMetrics)
 }
 
-func buildState(users map[string]*appctlpb.User, stats *sourceUserCacheStats) *state {
-	type inputUser struct {
-		mapKey string
-		user   *appctlpb.User
-		name   string
-	}
+type validatedUserInput struct {
+	mapKey string
+	user   *appctlpb.User
+	name   string
+}
 
-	inputs := make([]inputUser, 0, len(users))
+// prepareUserInputs validates user names (non-empty, unique, within length
+// limit) and returns them sorted deterministically by name.
+func prepareUserInputs(users map[string]*appctlpb.User) []validatedUserInput {
+	inputs := make([]validatedUserInput, 0, len(users))
 	nameCounts := make(map[string]int, len(users))
-	for mapKey, user := range users {
+	for mapKey, u := range users {
 		name := ""
-		if user != nil {
-			name = user.GetName()
+		if u != nil {
+			name = u.GetName()
 		}
-		inputs = append(inputs, inputUser{mapKey: mapKey, user: user, name: name})
+		inputs = append(inputs, validatedUserInput{mapKey: mapKey, user: u, name: name})
 		nameCounts[name]++
 	}
 
-	// Sort users by name.
 	sort.Slice(inputs, func(i, j int) bool {
 		if inputs[i].name == inputs[j].name {
 			return inputs[i].mapKey < inputs[j].mapKey
@@ -269,7 +206,7 @@ func buildState(users map[string]*appctlpb.User, stats *sourceUserCacheStats) *s
 		return inputs[i].name < inputs[j].name
 	})
 
-	compiled := make([]user, 0, len(inputs))
+	valid := make([]validatedUserInput, 0, len(inputs))
 	loggedDuplicate := make(map[string]struct{})
 	loggedEmptyName := false
 	for _, input := range inputs {
@@ -291,57 +228,17 @@ func buildState(users map[string]*appctlpb.User, stats *sourceUserCacheStats) *s
 			log.Warnf("Skipping server user %q: name exceeds %d bytes", input.name, constant.MaxUserNameLen)
 			continue
 		}
-
-		credential, err := buildCredential(input.user, input.name)
-		if err != nil {
-			log.Warnf("Skipping server user %q: %v", input.name, err)
-			continue
-		}
-		decryptor, err := cipher.NewStatelessDecryptor(credential[:])
-		if err != nil {
-			log.Warnf("Skipping server user %q: failed to prepare credential", input.name)
-			continue
-		}
-		compiled = append(compiled, user{
-			id:         uint32(len(compiled) + 1),
-			name:       input.name,
-			credential: credential,
-			decryptor:  decryptor,
-			policy:     buildPolicy(input.user),
-		})
+		valid = append(valid, input)
 	}
-
-	return &state{
-		users: compiled,
-		cache: newSourceUserCache(stats),
-	}
-}
-
-func buildCredential(user *appctlpb.User, name string) ([sha256.Size]byte, error) {
-	var credential [sha256.Size]byte
-	if user == nil {
-		return credential, fmt.Errorf("user record is nil")
-	}
-	if user.GetHashedPassword() != "" {
-		decoded, err := hex.DecodeString(user.GetHashedPassword())
-		if err != nil {
-			return credential, fmt.Errorf("hashed credential is not valid hexadecimal")
-		}
-		if len(decoded) != len(credential) {
-			return credential, fmt.Errorf("hashed credential decodes to %d bytes, want %d", len(decoded), len(credential))
-		}
-		copy(credential[:], decoded)
-		return credential, nil
-	}
-	if user.GetPassword() == "" {
-		return credential, fmt.Errorf("credential is empty")
-	}
-	copy(credential[:], cipher.HashPassword([]byte(user.GetPassword()), []byte(name)))
-	return credential, nil
+	return valid
 }
 
 func buildPolicy(user *appctlpb.User) Policy {
-	policy := Policy{name: user.GetName()}
+	policy := Policy{
+		name:            user.GetName(),
+		allowPrivateIP:  user.GetAllowPrivateIP(),
+		allowLoopbackIP: user.GetAllowLoopbackIP(),
+	}
 	if len(user.GetQuotas()) > 0 {
 		policy.quotas = make([]Quota, 0, len(user.GetQuotas()))
 		for _, quota := range user.GetQuotas() {
@@ -369,98 +266,6 @@ func BuildPolicies(users map[string]*appctlpb.User) map[string]Policy {
 	return policies
 }
 
-// discoverUser tries one immutable state generation. When requireCurrent
-// is true, a concurrent publication forces the complete discovery to retry
-// before the result can be installed.
-func discoverUser(
-	publisher *atomic.Pointer[state],
-	encryptedMetadata []byte,
-	source Source,
-	requireCurrent bool,
-	afterAttempt func(*state),
-) (discoveryResult, error) {
-	if len(encryptedMetadata) < cipher.DefaultNonceSize {
-		return discoveryResult{}, fmt.Errorf("encrypted metadata is shorter than nonce")
-	}
-	if publisher == nil {
-		return discoveryResult{}, fmt.Errorf("server user publisher is nil")
-	}
-
-	for {
-		state := publisher.Load()
-		if state == nil || len(state.users) == 0 {
-			return discoveryResult{}, fmt.Errorf("no server user found")
-		}
-
-		result := tryState(state, encryptedMetadata, source)
-		if afterAttempt != nil {
-			afterAttempt(state)
-		}
-		if requireCurrent && publisher.Load() != state {
-			continue
-		}
-		if result.block == nil {
-			return discoveryResult{}, fmt.Errorf("cipher.TryDecrypt() failed for all users")
-		}
-		if state.cache != nil && state.cache.stats != nil && result.origin == matchCachedHint {
-			state.cache.stats.authenticationHits.Add(1)
-		}
-		result.generation = state
-		return result, nil
-	}
-}
-
-// tryState applies the identity-preserving candidate order:
-// cached hint matches, then remaining registry hint matches. Each user is
-// tried at most once even when it appears in both phases.
-func tryState(state *state, encryptedMeta []byte, source Source) discoveryResult {
-	nonce := encryptedMeta[:cipher.DefaultNonceSize]
-	var trialPlaintext [metadataLength]byte
-	var cachedIDs [sourceUserCacheUsers]uint32
-	cachedCount := 0
-	if source.valid && state.cache != nil {
-		cachedIDs, cachedCount = state.cache.lookup(source.key)
-	}
-
-	var attemptedCachedIDs [sourceUserCacheUsers]uint32
-	attemptedCachedCount := 0
-	attempts := 0
-
-	// A successful cached hint match is the normal warm path and returns
-	// without scanning the complete registry.
-	for i := 0; i < cachedCount; i++ {
-		user := userByID(state, cachedIDs[i])
-		if user == nil || userIDWasAttempted(&attemptedCachedIDs, attemptedCachedCount, user.id) || !cipher.CheckUserFromHint([]byte(user.name), nonce) {
-			continue
-		}
-		attemptedCachedCount = markUserIDAttempted(&attemptedCachedIDs, attemptedCachedCount, user.id)
-		attempts++
-		if result := tryUser(user, encryptedMeta, trialPlaintext[:0], matchCachedHint); result.block != nil {
-			result.attempts = attempts
-			return result
-		}
-	}
-
-	// No cached user matched the hint and authenticated. Scan the remaining
-	// registry users whose names match the hint.
-	if state.cache != nil && state.cache.stats != nil {
-		state.cache.stats.fullFallbacks.Add(1)
-	}
-	for i := range state.users {
-		user := &state.users[i]
-		if userIDWasAttempted(&attemptedCachedIDs, attemptedCachedCount, user.id) || !cipher.CheckUserFromHint([]byte(user.name), nonce) {
-			continue
-		}
-		attempts++
-		if result := tryUser(user, encryptedMeta, trialPlaintext[:0], matchRegistryHint); result.block != nil {
-			result.attempts = attempts
-			return result
-		}
-	}
-
-	return discoveryResult{attempts: attempts}
-}
-
 func userIDWasAttempted(attempted *[sourceUserCacheUsers]uint32, count int, userID uint32) bool {
 	for i := 0; i < count; i++ {
 		if attempted[i] == userID {
@@ -476,32 +281,4 @@ func markUserIDAttempted(attempted *[sourceUserCacheUsers]uint32, count int, use
 		return count + 1
 	}
 	return count
-}
-
-func userByID(state *state, userID uint32) *user {
-	if state == nil || userID == 0 || userID > uint32(len(state.users)) {
-		return nil
-	}
-	user := &state.users[userID-1]
-	if user.id != userID {
-		return nil
-	}
-	return user
-}
-
-func tryUser(user *user, encryptedMeta, dst []byte, origin matchOrigin) discoveryResult {
-	cipher.ServerHintMatchDecrypt.Add(1)
-	block, plaintext, err := user.decryptor.TryDecrypt(encryptedMeta, dst)
-	if err != nil {
-		cipher.ServerFailedHintMatchDecrypt.Add(1)
-		return discoveryResult{}
-	}
-	return discoveryResult{
-		block:             block,
-		decryptedMetadata: plaintext,
-		userID:            user.id,
-		userContext:       cipher.BlockContext{UserName: user.name},
-		policy:            user.policy,
-		origin:            origin,
-	}
 }

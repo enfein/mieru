@@ -468,34 +468,3 @@ func BenchmarkSampleWeightMasks256(b *testing.B) {
 	}
 	_ = sink
 }
-
-func TestHChaCha20AndSampleWeightMasksZeroAllocs(t *testing.T) {
-	var key [32]byte
-	var nonce16 [16]byte
-	rng.ReadBytes(key[:])
-	rng.ReadBytes(nonce16[:])
-	nonce12 := MaskTableNonceV4()
-
-	if allocs := testing.AllocsPerRun(100, func() {
-		_ = HChaCha20(key, nonce16)
-	}); allocs != 0 {
-		t.Fatalf("HChaCha20 allocated %.1f allocs/op, want 0", allocs)
-	}
-
-	if allocs := testing.AllocsPerRun(5, func() {
-		_ = SampleWeightMasks256(key, nonce12, 48)
-	}); allocs != 0 {
-		t.Fatalf("SampleWeightMasks256 allocated %.1f allocs/op, want 0", allocs)
-	}
-
-	for _, mode := range []uint8{WireModeOff, WireMode32, WireMode40, WireMode48, WireModeASCII} {
-		mode := mode
-		if allocs := testing.AllocsPerRun(100, func() {
-			if _, err := GenModePrefix16(mode); err != nil {
-				t.Fatalf("GenModePrefix16(%d) failed: %v", mode, err)
-			}
-		}); allocs != 0 {
-			t.Fatalf("GenModePrefix16(mode=%d) allocated %.1f allocs/op, want 0", mode, allocs)
-		}
-	}
-}

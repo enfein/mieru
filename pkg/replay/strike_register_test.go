@@ -40,11 +40,11 @@ func TestStrikeRegisterLayout(t *testing.T) {
 	if StrikeShardCapacity != 16384 {
 		t.Fatalf("StrikeShardCapacity = %d, want 16384", StrikeShardCapacity)
 	}
-	if StrikeExpireIntervalSec != 180 {
-		t.Fatalf("StrikeExpireIntervalSec = %d, want 180", StrikeExpireIntervalSec)
+	if StrikeExpireIntervalSec != 300 {
+		t.Fatalf("StrikeExpireIntervalSec = %d, want 300", StrikeExpireIntervalSec)
 	}
-	if Strike0RTTCooldownSec != 240 {
-		t.Fatalf("Strike0RTTCooldownSec = %d, want 240", Strike0RTTCooldownSec)
+	if Strike0RTTCooldownSec != 300 {
+		t.Fatalf("Strike0RTTCooldownSec = %d, want 300", Strike0RTTCooldownSec)
 	}
 	shardSize := unsafe.Sizeof(strikeShard{})
 	padSize := unsafe.Sizeof(cpu.CacheLinePad{})
@@ -153,46 +153,46 @@ func TestStrikeRegisterTimeRotation(t *testing.T) {
 		t.Fatalf("commit k1 = (%v, %v), want (true, true)", committed, allow0RTT)
 	}
 
-	// Before 180s rotation: k1 is in current.
-	clk.Advance(179 * time.Second)
+	// Before 300s rotation: k1 is in current.
+	clk.Advance(299 * time.Second)
 	if sr.PreCheck(k1) {
-		t.Fatalf("k1 should still be rejected at +179s")
+		t.Fatalf("k1 should still be rejected at +299s")
 	}
 
-	// At +180s: committing k2 rotates k1 into previous.
+	// At +300s: committing k2 rotates k1 into previous.
 	clk.Advance(1 * time.Second)
 	if committed, allow0RTT := sr.CommitAndCheck0RTT(k2); !committed || !allow0RTT {
-		t.Fatalf("commit k2 at +180s = (%v, %v), want (true, true)", committed, allow0RTT)
+		t.Fatalf("commit k2 at +300s = (%v, %v), want (true, true)", committed, allow0RTT)
 	}
 	if sr.PreCheck(k1) {
-		t.Fatalf("k1 in previous must still be rejected at +180s")
+		t.Fatalf("k1 in previous must still be rejected at +300s")
 	}
 	if committed, allow0RTT := sr.CommitAndCheck0RTT(k1); committed || allow0RTT {
 		t.Fatalf("commit replay k1 in previous = (%v, %v), want (false, false)", committed, allow0RTT)
 	}
 
-	// At +359s (+179s since rotation): k1 is still in previous and rejected.
-	clk.Advance(179 * time.Second)
+	// At +599s (+299s since rotation): k1 is still in previous and rejected.
+	clk.Advance(299 * time.Second)
 	if sr.PreCheck(k1) {
-		t.Fatalf("k1 must still be rejected at +359s")
+		t.Fatalf("k1 must still be rejected at +599s")
 	}
 
-	// At +360s (+180s since rotation): k1 is still in previous until a fresh
+	// At +600s (+300s since rotation): k1 is still in previous until a fresh
 	// commit triggers rotation, so replaying k1 must be rejected without rotating.
 	clk.Advance(1 * time.Second)
 	if sr.PreCheck(k1) {
-		t.Fatalf("k1 still in previous must be rejected before rotation at +360s")
+		t.Fatalf("k1 still in previous must be rejected before rotation at +600s")
 	}
 	if committed, allow0RTT := sr.CommitAndCheck0RTT(k1); committed || allow0RTT {
-		t.Fatalf("replay k1 before rotation at +360s = (%v, %v), want (false, false)", committed, allow0RTT)
+		t.Fatalf("replay k1 before rotation at +600s = (%v, %v), want (false, false)", committed, allow0RTT)
 	}
 	if sr.PreCheck(k2) {
-		t.Fatalf("k2 must still be rejected at +360s")
+		t.Fatalf("k2 must still be rejected at +600s")
 	}
 
-	// Committing fresh k3 at +360s rotates previous (k1) out and moves current (k2) to previous.
+	// Committing fresh k3 at +600s rotates previous (k1) out and moves current (k2) to previous.
 	if committed, allow0RTT := sr.CommitAndCheck0RTT(k3); !committed || !allow0RTT {
-		t.Fatalf("commit k3 at +360s = (%v, %v), want (true, true)", committed, allow0RTT)
+		t.Fatalf("commit k3 at +600s = (%v, %v), want (true, true)", committed, allow0RTT)
 	}
 	if sr.PreCheck(k2) {
 		t.Fatalf("k2 in previous must still be rejected after k3 commit")
@@ -205,6 +205,60 @@ func TestStrikeRegisterTimeRotation(t *testing.T) {
 	}
 }
 
+func TestStrikeRegisterActiveShardPreservesSkewedReplayWindow(t *testing.T) {
+	var clk common.Clock
+	clk.SetTime(time.Unix(1700000000, 0))
+	sr := NewStrikeRegisterWithClock(&clk)
+
+	kLate := makeStrikeKeyForShard(4, 1)
+	kRotate1 := makeStrikeKeyForShard(4, 2)
+	kRotate2 := makeStrikeKeyForShard(4, 3)
+
+	// Insert 1s before the first 300s rotation (t = +299s), simulating a valid
+	// ClientHello with +120s client clock skew (timestamp valid until t = +539s,
+	// plus 45s max TCP handshake deadline -> t = +584s).
+	clk.Advance(299 * time.Second)
+	if committed, allow0RTT := sr.CommitAndCheck0RTT(kLate); !committed || !allow0RTT {
+		t.Fatalf("commit kLate = (%v, %v), want (true, true)", committed, allow0RTT)
+	}
+
+	// Active traffic on the shard at t = +300s rotates kLate into previous.
+	clk.Advance(1 * time.Second)
+	if committed, allow0RTT := sr.CommitAndCheck0RTT(kRotate1); !committed || !allow0RTT {
+		t.Fatalf("commit kRotate1 at t=+300s = (%v, %v), want (true, true)", committed, allow0RTT)
+	}
+
+	// At t = +539s (+240s after kLate, end of ±120s window) and t = +584s (+285s,
+	// end of ±120s window + 45s TCP handshake deadline), kLate must remain rejected.
+	clk.Advance(239 * time.Second)
+	if sr.PreCheck(kLate) {
+		t.Fatalf("kLate must still be rejected at t=+539s")
+	}
+	if committed, allow0RTT := sr.CommitAndCheck0RTT(kLate); committed || allow0RTT {
+		t.Fatalf("CommitAndCheck0RTT(kLate) at t=+539s = (%v, %v), want (false, false)", committed, allow0RTT)
+	}
+
+	clk.Advance(45 * time.Second)
+	if sr.PreCheck(kLate) {
+		t.Fatalf("kLate must still be rejected at t=+584s")
+	}
+
+	// At t = +599s (+299s since rotation), kLate is still in previous.
+	clk.Advance(15 * time.Second)
+	if sr.PreCheck(kLate) {
+		t.Fatalf("kLate must still be rejected at t=+599s")
+	}
+
+	// Only at t = +600s (+300s since rotation) does a fresh commit evict kLate.
+	clk.Advance(1 * time.Second)
+	if committed, allow0RTT := sr.CommitAndCheck0RTT(kRotate2); !committed || !allow0RTT {
+		t.Fatalf("commit kRotate2 at t=+600s = (%v, %v), want (true, true)", committed, allow0RTT)
+	}
+	if !sr.PreCheck(kLate) {
+		t.Fatalf("kLate should be evicted after second rotation at t=+600s")
+	}
+}
+
 func TestStrikeRegisterIdleShardPreservesReplayProtection(t *testing.T) {
 	var clk common.Clock
 	clk.SetTime(time.Unix(1700000000, 0))
@@ -214,48 +268,48 @@ func TestStrikeRegisterIdleShardPreservesReplayProtection(t *testing.T) {
 	kOther := makeStrikeKeyForShard(11, 2)
 	kFinal := makeStrikeKeyForShard(11, 3)
 
-	// Insert near the end of the first 180s epoch (t = +179s), e.g. a valid
-	// ClientHello with +120s client clock skew (timestamp valid until t = +419s).
-	clk.Advance(179 * time.Second)
+	// Insert near the end of the first 300s epoch (t = +299s), e.g. a valid
+	// ClientHello with +120s client clock skew (timestamp valid until t = +539s).
+	clk.Advance(299 * time.Second)
 	if committed, allow0RTT := sr.CommitAndCheck0RTT(kLate); !committed || !allow0RTT {
 		t.Fatalf("commit kLate = (%v, %v), want (true, true)", committed, allow0RTT)
 	}
 
-	// Advance to t = +360s (elapsed = 2*180s since init, age of kLate = 181s < 240s):
+	// Advance to t = +600s (elapsed = 2*300s since init):
 	// replaying kLate on an idle shard must still be rejected without rotating.
-	clk.Advance(181 * time.Second)
+	clk.Advance(301 * time.Second)
 	if sr.PreCheck(kLate) {
-		t.Fatalf("kLate at age 181s (t=+360s) must still be rejected")
+		t.Fatalf("kLate at t=+600s must still be rejected")
 	}
 	if committed, allow0RTT := sr.CommitAndCheck0RTT(kLate); committed || allow0RTT {
-		t.Fatalf("CommitAndCheck0RTT(kLate) at age 181s = (%v, %v), want (false, false)", committed, allow0RTT)
+		t.Fatalf("CommitAndCheck0RTT(kLate) at t=+600s = (%v, %v), want (false, false)", committed, allow0RTT)
 	}
 
-	// A distinct key committing at t = +360s performs a single rotation
+	// A distinct key committing at t = +600s performs a single rotation
 	// (current -> previous), preserving kLate in previous instead of wiping it.
 	if committed, allow0RTT := sr.CommitAndCheck0RTT(kOther); !committed || !allow0RTT {
-		t.Fatalf("commit kOther at t=+360s = (%v, %v), want (true, true)", committed, allow0RTT)
+		t.Fatalf("commit kOther at t=+600s = (%v, %v), want (true, true)", committed, allow0RTT)
 	}
 	if sr.PreCheck(kLate) {
-		t.Fatalf("kLate moved to previous at t=+360s must still be rejected")
+		t.Fatalf("kLate moved to previous at t=+600s must still be rejected")
 	}
 	if committed, allow0RTT := sr.CommitAndCheck0RTT(kLate); committed || allow0RTT {
 		t.Fatalf("CommitAndCheck0RTT(kLate) after single rotation = (%v, %v), want (false, false)", committed, allow0RTT)
 	}
 
-	// Even at t = +539s (+179s since rotation), kLate remains rejected.
-	clk.Advance(179 * time.Second)
+	// Even at t = +899s (+299s since rotation), kLate remains rejected.
+	clk.Advance(299 * time.Second)
 	if sr.PreCheck(kLate) {
-		t.Fatalf("kLate at t=+539s must still be rejected")
+		t.Fatalf("kLate at t=+899s must still be rejected")
 	}
 
-	// At t = +540s (+180s since rotation), committing kFinal rotates kLate out of previous.
+	// At t = +900s (+300s since rotation), committing kFinal rotates kLate out of previous.
 	clk.Advance(1 * time.Second)
 	if committed, allow0RTT := sr.CommitAndCheck0RTT(kFinal); !committed || !allow0RTT {
-		t.Fatalf("commit kFinal at t=+540s = (%v, %v), want (true, true)", committed, allow0RTT)
+		t.Fatalf("commit kFinal at t=+900s = (%v, %v), want (true, true)", committed, allow0RTT)
 	}
 	if !sr.PreCheck(kLate) {
-		t.Fatalf("kLate should be evicted after second rotation at t=+540s")
+		t.Fatalf("kLate should be evicted after second rotation at t=+900s")
 	}
 }
 
@@ -305,25 +359,25 @@ func TestStrikeRegisterCapacityEvictionAnd0RTTCooldown(t *testing.T) {
 		t.Fatalf("otherShard commit = (%v, %v), want (true, true)", c, a)
 	}
 
-	// After +180s (a time-based rotation occurs), 0-RTT cooldown MUST still be active (< 240s).
-	clk.Advance(180 * time.Second)
-	kAfter180 := makeStrikeKeyForShard(targetShard, capPerShard+1)
-	if c, a := sr.CommitAndCheck0RTT(kAfter180); !c || a {
-		t.Fatalf("commit at +180s after capacity eviction = (%v, %v), want (true, false)", c, a)
+	// At +240s (end of ±120s clock window): 0-RTT cooldown MUST still be active (< 300s).
+	clk.Advance(240 * time.Second)
+	kAfter240 := makeStrikeKeyForShard(targetShard, capPerShard+1)
+	if c, a := sr.CommitAndCheck0RTT(kAfter240); !c || a {
+		t.Fatalf("commit at +240s after capacity eviction = (%v, %v), want (true, false)", c, a)
 	}
 
-	// At +239s: 0-RTT still disabled.
+	// At +299s: 0-RTT still disabled (covers +45s TCP handshake deadline margin).
 	clk.Advance(59 * time.Second)
-	kAfter239 := makeStrikeKeyForShard(targetShard, capPerShard+2)
-	if c, a := sr.CommitAndCheck0RTT(kAfter239); !c || a {
-		t.Fatalf("commit at +239s after capacity eviction = (%v, %v), want (true, false)", c, a)
+	kAfter299 := makeStrikeKeyForShard(targetShard, capPerShard+2)
+	if c, a := sr.CommitAndCheck0RTT(kAfter299); !c || a {
+		t.Fatalf("commit at +299s after capacity eviction = (%v, %v), want (true, false)", c, a)
 	}
 
-	// At +240s: 0-RTT resumes automatically.
+	// At +300s: 0-RTT resumes automatically.
 	clk.Advance(1 * time.Second)
-	kAfter240 := makeStrikeKeyForShard(targetShard, capPerShard+3)
-	if c, a := sr.CommitAndCheck0RTT(kAfter240); !c || !a {
-		t.Fatalf("commit at +240s after capacity eviction = (%v, %v), want (true, true)", c, a)
+	kAfter300 := makeStrikeKeyForShard(targetShard, capPerShard+3)
+	if c, a := sr.CommitAndCheck0RTT(kAfter300); !c || !a {
+		t.Fatalf("commit at +300s after capacity eviction = (%v, %v), want (true, true)", c, a)
 	}
 }
 
@@ -339,11 +393,11 @@ func TestStrikeRegisterTimeRotationBeatsCapacity(t *testing.T) {
 		}
 	}
 
-	// Advance past 180s before the next insert: time rotation occurs first,
+	// Advance past 300s before the next insert: time rotation occurs first,
 	// so capacity eviction must NOT trigger 0-RTT cooldown.
-	clk.Advance(180 * time.Second)
+	clk.Advance(300 * time.Second)
 	if c, a := sr.CommitAndCheck0RTT(makeStrikeKeyForShard(2, capPerShard)); !c || !a {
-		t.Fatalf("commit after 180s time rotation = (%v, %v), want (true, true)", c, a)
+		t.Fatalf("commit after 300s time rotation = (%v, %v), want (true, true)", c, a)
 	}
 	if sr.shards[2].hasCapacityEvicted {
 		t.Fatalf("time rotation must not set hasCapacityEvicted")

@@ -19,12 +19,59 @@ import (
 	"hash/maphash"
 	"net"
 	"net/netip"
+	"sync"
+	"sync/atomic"
 	"time"
 )
 
 const (
+	sourceUserCacheBucketCount = 4096
+	sourceUserCacheWays        = 4
+	sourceUserCacheUsers       = 16
+	sourceUserCacheLockStripes = 256
 	sourceUserCacheLifeSeconds = 10 * 60
 )
+
+// sourceUserCache owns an atomically detachable table. Cache lookup and update
+// operations load table once; retirement prevents later operations from
+// starting while allowing an operation that already loaded the table to finish.
+type sourceUserCache struct {
+	table       atomic.Pointer[sourceUserCacheTable]
+	stats       *sourceUserCacheStats
+	tick        sourceUserCacheTickFunc
+	bucketLocks [sourceUserCacheLockStripes]sync.Mutex
+}
+
+type sourceUserCacheTable struct {
+	buckets [sourceUserCacheBucketCount]sourceUserCacheBucket
+}
+
+type sourceUserCacheBucket struct {
+	ways [sourceUserCacheWays]atomic.Pointer[sourceUserCacheEntry]
+}
+
+type sourceUserCacheEntry struct {
+	key        [16]byte
+	lastActive atomic.Uint32
+	users      [sourceUserCacheUsers]atomic.Uint64
+}
+
+func newSourceUserCache(stats *sourceUserCacheStats) *sourceUserCache {
+	return newSourceUserCacheWithTick(stats, sourceUserCacheCurrentTick)
+}
+
+func (c *sourceUserCache) loadTable() *sourceUserCacheTable {
+	if c == nil {
+		return nil
+	}
+	return c.table.Load()
+}
+
+func (c *sourceUserCache) retire() {
+	if c != nil {
+		c.table.Swap(nil)
+	}
+}
 
 var (
 	sourceUserCacheHashSeed     = maphash.MakeSeed()
@@ -96,6 +143,25 @@ func sourceUserCacheKey(addr net.Addr) ([16]byte, bool) {
 func SourceFromAddr(addr net.Addr) Source {
 	key, valid := sourceUserCacheKey(addr)
 	return Source{key: key, valid: valid}
+}
+
+// SourceFromIP returns a cache source derived from a netip.Addr without heap
+// allocations. IPv6 zone identifiers are ignored and IPv4-mapped IPv6 addresses
+// share the same canonical key as IPv4 addresses.
+func SourceFromIP(ip netip.Addr) Source {
+	if !ip.IsValid() {
+		return Source{}
+	}
+	return Source{key: ip.Unmap().As16(), valid: true}
+}
+
+// SourceFromAddrPort returns a cache source derived from a netip.AddrPort
+// without heap allocations. Ports and IPv6 zones are intentionally ignored.
+func SourceFromAddrPort(addr netip.AddrPort) Source {
+	if !addr.IsValid() {
+		return Source{}
+	}
+	return SourceFromIP(addr.Addr())
 }
 
 func sourceUserCacheBucketIndex(key [16]byte) uint32 {

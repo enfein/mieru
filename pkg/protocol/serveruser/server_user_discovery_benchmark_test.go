@@ -16,11 +16,13 @@
 package serveruser
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"testing"
 
 	"github.com/enfein/mieru/v3/pkg/appctl/appctlpb"
 	"github.com/enfein/mieru/v3/pkg/cipher"
+	"google.golang.org/protobuf/proto"
 )
 
 type userDiscoveryBench struct {
@@ -132,6 +134,134 @@ func BenchmarkDiscovery(b *testing.B) {
 					}
 				}
 			})
+		})
+	})
+}
+
+func newRegistryV4Bench(b *testing.B, userCount int) (*Registry, cipher.ClientWireNonceProbe, uint32) {
+	b.Helper()
+	users := make(map[string]*appctlpb.User, userCount)
+	var targetMK [cipher.MasterKeySizeV4]byte
+	for i := 0; i < userCount; i++ {
+		name := fmt.Sprintf("bench-v4-user-%05d", i)
+		h := sha256.Sum256([]byte(name))
+		users[name] = &appctlpb.User{
+			Name:             proto.String(name),
+			HashedPasswordV4: proto.String(cipher.FormatHashedPasswordV4(h)),
+		}
+		if i == userCount-1 {
+			targetMK = h
+		}
+	}
+
+	reg := &Registry{}
+	reg.SetProtocolVersion(appctlpb.ProtocolVersion_PROTOCOL_VERSION_4)
+	reg.SetUsers(users)
+
+	staticKeys := cipher.DeriveUserStaticKeysV4(targetMK)
+	defer staticKeys.Zero()
+	nonce, err := cipher.EncodeClientWireNonce(staticKeys.UserHintKey, &staticKeys.UserNonceMasks, cipher.TransportUDPV4, cipher.WireMode48, 16)
+	if err != nil {
+		b.Fatalf("EncodeClientWireNonce() failed: %v", err)
+	}
+	probe := cipher.ClassifyClientWireNonce(cipher.TransportUDPV4, nonce, 256, false)
+	return reg, probe, uint32(userCount)
+}
+
+func BenchmarkDiscoveryV4(b *testing.B) {
+	const warmUserCount = 1000
+	warmReg, warmProbe, warmTargetID := newRegistryV4Bench(b, warmUserCount)
+	warmState := warmReg.usersV4.Load()
+
+	b.Run("Warm", func(b *testing.B) {
+		for _, candidateCount := range []int{1, sourceUserCacheUsers} {
+			b.Run(fmt.Sprintf("Candidates_%d", candidateCount), func(b *testing.B) {
+				source := Source{key: sourceUserCacheTestKey(uint64(600 + candidateCount)), valid: true}
+				for uid := uint32(1); uid < uint32(candidateCount); uid++ {
+					warmState.cache.recordAuthenticated(source.key, uid)
+				}
+				warmState.cache.recordAuthenticated(source.key, warmTargetID)
+
+				accept := func(c CandidateV4) bool {
+					return c.UserID == warmTargetID && c.WireMode == cipher.WireMode48
+				}
+				if cand, _, ok := warmReg.DiscoverCachedV4(&warmProbe, source, accept); !ok || !cand.FromCache {
+					b.Fatal("failed to warm v4 user discovery")
+				}
+
+				b.ReportAllocs()
+				b.ResetTimer()
+				for i := 0; i < b.N; i++ {
+					cand, _, ok := warmReg.DiscoverCachedV4(&warmProbe, source, accept)
+					if !ok || !cand.FromCache || cand.UserID != warmTargetID {
+						b.Fatalf("warm v4 discovery = (ok=%t, fromCache=%t, userID=%d), want cached %d", ok, cand.FromCache, cand.UserID, warmTargetID)
+					}
+				}
+			})
+		}
+	})
+
+	b.Run("HintMidstateScan", func(b *testing.B) {
+		for _, userCount := range []int{100, 1000} {
+			b.Run(fmt.Sprintf("Users_%d", userCount), func(b *testing.B) {
+				reg, probe, targetID := newRegistryV4Bench(b, userCount)
+				accept := func(c CandidateV4) bool {
+					return c.UserID == targetID && c.WireMode == cipher.WireMode48
+				}
+				if cand, _, ok := reg.DiscoverFullV4(&probe, Source{}, accept); !ok || cand.UserID != targetID {
+					b.Fatal("failed to verify v4 full scan")
+				}
+
+				b.ReportAllocs()
+				b.ResetTimer()
+				for i := 0; i < b.N; i++ {
+					cand, _, ok := reg.DiscoverFullV4(&probe, Source{}, accept)
+					if !ok || cand.UserID != targetID {
+						b.Fatalf("v4 full scan = (ok=%t, userID=%d), want %d", ok, cand.UserID, targetID)
+					}
+				}
+			})
+		}
+	})
+
+	b.Run("EpochKeysCached", func(b *testing.B) {
+		accept := func(c CandidateV4) bool { return c.UserID == warmTargetID }
+		cand, _, ok := warmReg.DiscoverFullV4(&warmProbe, Source{}, accept)
+		if !ok {
+			b.Fatal("DiscoverFullV4() failed")
+		}
+		const nowSec int64 = 1700000000
+		_ = cand.EpochKeys(nowSec)
+
+		b.ReportAllocs()
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			ek := cand.EpochKeys(nowSec)
+			if ek.Count != 3 {
+				b.Fatalf("EpochKeys count = %d, want 3", ek.Count)
+			}
+		}
+	})
+
+	b.Run("WarmParallel", func(b *testing.B) {
+		source := Source{key: sourceUserCacheTestKey(700), valid: true}
+		warmState.cache.recordAuthenticated(source.key, warmTargetID)
+		accept := func(c CandidateV4) bool {
+			return c.UserID == warmTargetID && c.WireMode == cipher.WireMode48
+		}
+		if _, _, ok := warmReg.DiscoverCachedV4(&warmProbe, source, accept); !ok {
+			b.Fatal("failed to warm parallel v4 discovery")
+		}
+
+		b.ReportAllocs()
+		b.ResetTimer()
+		b.RunParallel(func(pb *testing.PB) {
+			for pb.Next() {
+				cand, _, ok := warmReg.DiscoverCachedV4(&warmProbe, source, accept)
+				if !ok || !cand.FromCache || cand.UserID != warmTargetID {
+					b.Errorf("parallel warm v4 discovery = (ok=%t, fromCache=%t, userID=%d), want %d", ok, cand.FromCache, cand.UserID, warmTargetID)
+				}
+			}
 		})
 	})
 }

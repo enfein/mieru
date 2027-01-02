@@ -56,8 +56,11 @@ func putCSPRNG(g *csprng) {
 }
 
 func (g *csprng) reseed() {
-	var seed [chacha20.KeySize + chacha20.NonceSize]byte
-	if _, err := io.ReadFull(crand.Reader, seed[:]); err != nil {
+	seed := g.buf[:chacha20.KeySize+chacha20.NonceSize]
+	if _, err := io.ReadFull(crand.Reader, seed); err != nil {
+		for i := range seed {
+			seed[i] = 0
+		}
 		panic("rng: crypto/rand read failed: " + err.Error())
 	}
 	c, err := chacha20.NewUnauthenticatedCipher(seed[:chacha20.KeySize], seed[chacha20.KeySize:])
